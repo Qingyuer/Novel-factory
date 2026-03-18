@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>小说炼丹炉</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f5efe6;
+      --sidebar: #e9e0d1; /* stronger sidebar contrast */
+      --card: #ffffff;
+      --border: rgba(196,94,40,0.15);
+      --text: #1a120b; /* deeper text for contrast */
+      --text-sub: #664a32;
+      --text-muted: #9e836b;
+      --accent: #d85c1f; /* bolder accent */
+      --accent-bg: rgba(216,92,31,0.1);
+      --danger: #d92e2e;
+      --danger-bg: rgba(217,46,46,0.1);
+      --success: #2b8a53;
+      --success-bg: rgba(43,138,83,0.1);
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --shadow-sm: 0 4px 12px rgba(26,18,11,0.03);
+      --shadow-md: 0 12px 32px rgba(26,18,11,0.06);
+      --transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); /* smoother easing */
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    body {
+      font-family: 'Noto Serif SC', serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+      line-height: 1.6;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 220px;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 32px 16px;
+      flex-shrink: 0;
+    }
+    .brand {
+      font-family: 'Playfair Display', serif;
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 40px;
+      padding: 0 12px;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      padding: 10px 12px;
+      margin-bottom: 4px;
+      color: var(--text-sub);
+      text-decoration: none;
+      border-radius: var(--radius-sm);
+      font-size: 15px;
+      transition: var(--transition);
+      cursor: pointer;
+    }
+    .nav-item svg { width: 18px; height: 18px; margin-right: 12px; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .nav-item:hover { background: rgba(44,31,15,0.04); color: var(--text); }
+    .nav-item.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+
+    /* Main Content */
+    .main-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 56px 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center; /* Center pages */
+    }
+    .page { display: none; animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; width: 100%; max-width: 1040px; margin: 0 auto; opacity: 0; }
+    .page.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes float-breath {
+      0%   { transform: translateY(0px);  box-shadow: 0 8px 20px rgba(216,92,31,0.12); }
+      50%  { transform: translateY(-10px); box-shadow: 0 18px 32px rgba(216,92,31,0.20); }
+      100% { transform: translateY(0px);  box-shadow: 0 8px 20px rgba(216,92,31,0.12); }
+    }
+
+    h1.title { font-size: 36px; margin-bottom: 8px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+    p.desc { color: var(--text-sub); margin-bottom: 40px; font-size: 16px; line-height: 1.5; max-width: 700px; }
+
+    /* UI Components */
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 32px; box-shadow: var(--shadow-sm); transition: var(--transition); }
+    
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 18px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600; cursor: pointer; transition: var(--transition); border: 1px solid transparent; outline: none; font-family: inherit; }
+    .btn-primary { background: var(--accent); color: white; box-shadow: 0 4px 12px rgba(216,92,31,0.25); }
+    .btn-primary:hover:not(:disabled) { background: #c24d14; transform: translateY(-2px); box-shadow: 0 8px 24px rgba(216,92,31,0.35); }
+    .btn-primary:active:not(:disabled) { transform: translateY(0); box-shadow: 0 4px 12px rgba(216,92,31,0.25); }
+    .btn-secondary { background: var(--bg); border-color: rgba(0,0,0,0.06); color: var(--text); }
+    .btn-secondary:hover:not(:disabled) { background: #e9e0d1; border-color: rgba(216,92,31,0.2); transform: translateY(-1px); }
+    .btn-danger { color: var(--danger); background: var(--danger-bg); }
+    .btn-danger:hover:not(:disabled) { background: rgba(217,46,46,0.15); transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
+
+    .form-group { margin-bottom: 20px; }
+    .form-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--text); }
+    .form-control { width: 100%; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit; font-size: 14px; color: var(--text); transition: var(--transition); }
+    .form-control:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+    textarea.form-control { resize: vertical; min-height: 80px; }
+
+    /* Empty States */
+    .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 64px 32px; text-align: center; color: var(--text-muted); }
+    .empty-state svg { width: 48px; height: 48px; margin-bottom: 16px; opacity: 0.5; }
+
+    /* Toast */
+    .toast-container { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; gap: 12px; z-index: 9999; }
+    .toast { padding: 12px 20px; border-radius: var(--radius-sm); color: white; font-size: 14px; font-weight: 500; box-shadow: var(--shadow-md); display: flex; align-items: center; gap: 8px; animation: slideIn 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+    .toast.success { background: var(--success); }
+    .toast.error { background: var(--danger); }
+    .toast.info { background: var(--text); }
+    .toast.fade-out { animation: fadeOut 0.3s forwards; }
+    @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    @keyframes fadeOut { to { opacity: 0; transform: scale(0.9); } }
+
+    /* Spinner */
+    .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-radius: 50%; border-top-color: currentColor; animation: spin 0.8s linear infinite; display: inline-block; }
+    .spinner.primary { border-color: var(--accent-bg); border-top-color: var(--accent); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* specific page layouts */
+    .upload-zone { border: 2px dashed var(--border); border-radius: var(--radius-lg); padding: 64px; text-align: center; transition: var(--transition); cursor: pointer; background: var(--card); margin-bottom: 32px; }
+    .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: var(--accent-bg); }
+    .upload-zone input { display: none; }
+    .upload-icon { width: 48px; height: 48px; color: var(--accent); margin-bottom: 16px; }
+    
+    .file-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+    .file-card { display: flex; align-items: center; justify-content: space-between; padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); transition: var(--transition); }
+    .file-card:hover { border-color: rgba(196,94,40,0.3); box-shadow: var(--shadow-sm); }
+    .file-card h4 { font-size: 15px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px;}
+    .file-card .meta { font-size: 12px; color: var(--text-sub); }
+
+    .split-layout { display: flex; gap: 32px; height: 600px; }
+    .split-left { width: 33%; display: flex; flex-direction: column; overflow-y: auto; }
+    .split-right { width: 67%; display: flex; flex-direction: column; }
+    
+    .dataset-grid { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+    .preview-card { padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 12px; position: relative; }
+    .preview-card.excluded { opacity: 0.5; background: var(--bg); }
+    .preview-content { font-size: 14px; margin-bottom: 12px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--accent-bg); color: var(--accent); }
+    
+    /* Training specific */
+    .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
+    .stat-box { padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .stat-box .label { font-size: 12px; color: var(--text-sub); margin-bottom: 8px; }
+    .stat-box .val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .chart-box { flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; position: relative; }
+    .progress-track { height: 8px; background: var(--accent-bg); border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
+    .progress-bar { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s; }
+
+    /* Drawer */
+    .drawer-overlay { position: fixed; inset: 0; background: rgba(44,31,15,0.4); z-index: 1000; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+    .drawer-overlay.active { opacity: 1; pointer-events: auto; }
+    .drawer { position: fixed; top: 0; right: -400px; bottom: 0; width: 400px; background: var(--bg); box-shadow: -4px 0 24px rgba(44,31,15,0.1); z-index: 1001; transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1); display: flex; flex-direction: column; }
+    .drawer.active { right: 0; }
+    .drawer-header { padding: 24px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .drawer-content { padding: 24px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+    
+    .chat-bubble { padding: 12px 16px; border-radius: var(--radius-sm); margin-bottom: 16px; max-width: 90%; font-size: 14px; }
+    .chat-bubble.user { background: var(--card); border: 1px solid var(--border); align-self: flex-end; margin-left: auto; }
+    .chat-bubble.ai { background: var(--accent-bg); color: var(--text); }
+
+    .slider-row { display: flex; align-items: center; gap: 12px; }
+    .slider-row input[type=range] { flex: 1; accent-color: var(--accent); }
+    .slider-row span { width: 40px; text-align: right; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+    /* ── Crawler page ── */
+    .cat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .cat-chip { padding: 6px 14px; border-radius: 20px; font-size: 13px; font-weight: 500; border: 1px solid var(--border); background: var(--card); color: var(--text-sub); cursor: pointer; transition: var(--transition); user-select: none; }
+    .cat-chip:hover { border-color: var(--accent); color: var(--accent); }
+    .cat-chip.active { background: var(--accent); color: white; border-color: var(--accent); }
+    .book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
+    .book-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; display: flex; flex-direction: column; gap: 10px; transition: var(--transition); box-shadow: var(--shadow-sm); }
+    .book-card:hover { box-shadow: var(--shadow-md); border-color: var(--accent); transform: translateY(-2px); }
+    .book-card h4 { font-size: 15px; line-height: 1.3; }
+    .book-card .book-meta { font-size: 12px; color: var(--text-muted); }
+    .book-card .book-desc { font-size: 13px; color: var(--text-sub); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .task-list { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; max-height: 320px; overflow-y: auto; }
+    .task-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); flex-wrap: nowrap; }
+    .task-row .task-progress .progress-track { margin-bottom: 0; }
+    .task-row .task-name { flex: 1; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .task-row .task-progress { width: 120px; }
+    .task-row .task-status { font-size: 12px; font-weight: 600; white-space: nowrap; padding: 4px 10px; border-radius: 20px; }
+    .task-status.DONE { color: var(--success); background: var(--success-bg); }
+    .task-status.FAILED { color: var(--danger); background: var(--danger-bg); }
+    .task-status.DOWNLOADING,.task-status.SEARCHING { color: var(--accent); background: var(--accent-bg); }
+    .task-status.QUEUED { color: var(--text-sub); background: var(--bg); }
+    .task-status.CANCELLED { color: var(--text-muted); text-decoration: line-through; background: var(--bg); }
+    .stat-mini { display: flex; gap: 12px; flex-wrap: wrap; }
+    .stat-mini-box { text-align: center; padding: 16px 24px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 100px; box-shadow: var(--shadow-sm); }
+    .stat-mini-box .sv { font-size: 22px; font-weight: 700; color: var(--accent); }
+    .stat-mini-box .sl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .disk-bar { height: 6px; background: var(--accent-bg); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+    .disk-fill { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.5s; }
+    /* Log Panel */
+    .log-panel { margin-top: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+    .log-panel-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: var(--sidebar); cursor: pointer; user-select: none; }
+    .log-panel-header h4 { font-size: 13px; font-weight: 600; color: var(--text-sub); }
+    .log-body { font-family: 'Courier New', monospace; font-size: 12px; line-height: 1.7; background: #1e1612; color: #d4c5b0; max-height: 260px; overflow-y: auto; padding: 12px 16px; display: none; }
+    .log-body.open { display: block; }
+    .log-entry { display: flex; gap: 10px; }
+    .log-time { color: #7a6a58; flex-shrink: 0; }
+    .log-level { flex-shrink: 0; font-weight: 700; width: 36px; }
+    .log-level.INFO { color: #8cb4e0; }
+    .log-level.OK { color: #6ec98f; }
+    .log-level.WARN { color: #e0c46e; }
+    .log-level.ERROR { color: #e08c8c; }
+    .log-msg { color: #d4c5b0; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">小说炼丹炉</div>
+    <nav>
+      <a href="#crawler" class="nav-item"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>数据采集</a>
+      <a href="#novels" class="nav-item"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>小说上传</a>
+      <a href="#datasets" class="nav-item"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>数据集管理</a>
+      <a href="#training" class="nav-item"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>训练控制台</a>
+      <a href="#models" class="nav-item"><svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>模型库</a>
+    </nav>
+  </aside>
+  
+  <main class="main-content">
+    <!-- PAGE: CRAWLER -->
+    <section id="page-crawler" class="page">
+      <h1 class="title">数据采集</h1>
+      <p class="desc">从番茄完结榜获取热门书单，自动下载全文并清洗入库。</p>
+
+      <!-- ① 榜单抓取区 -->
+      <div class="card" style="margin-bottom:32px; background: var(--bg); border: none; padding: 24px; border-radius: var(--radius-md);">
+        <div style="display:flex; align-items:center; gap:32px; flex-wrap:wrap">
+          <div style="flex:1; min-width:300px">
+            <div class="form-label" style="margin-bottom:12px; font-size: 15px;">1. 选择小说类型（可多选）</div>
+            <div class="cat-chips" id="catChips" style="margin-bottom: 0;"></div>
+          </div>
+          <div style="width:240px; border-left: 1px solid rgba(0,0,0,0.05); padding-left: 32px;">
+             <div class="form-label" style="margin-bottom:12px; font-size: 15px;">2. 抓取参数</div>
+            <label class="form-label" style="font-size: 13px; font-weight: normal; color: var(--text-sub);">每类获取数量</label>
+            <div class="slider-row" style="margin-bottom: 20px;">
+              <input type="range" id="crawlLimit" min="10" max="100" step="10" value="30">
+              <span id="crawlLimitVal">30</span>
+            </div>
+            <button class="btn btn-primary" id="btnFetch" style="width: 100%; height:44px;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-right:8px"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              开始抓取
+            </button>
+            <div id="crawlSummary" style="margin-top:12px; font-size:12px; color:var(--text-muted); text-align: center; min-height: 18px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ② 书单列表 -->
+      <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:16px">
+        <div>
+          <h3 style="font-size: 22px; font-weight: 700;">书单队列 <span id="bookCountBadge" style="font-size:16px; color:var(--text-sub); font-weight:500; margin-left: 8px;"></span></h3>
+          <p style="font-size: 14px; color: var(--text-muted); margin-top: 4px;">选中想抓取的书籍，加入下载任务通道。</p>
+        </div>
+        <div class="card" style="padding: 12px 16px; border-radius: 100px; display:flex; gap:8px; box-shadow: none; border-color: rgba(0,0,0,0.05);">
+          <!-- 手动输入 -->
+          <input type="text" id="manualTitle" class="form-control" placeholder="输入指定书名" style="width:160px; height:36px; border: none; background: var(--bg); box-shadow: inset 0 1px 3px rgba(0,0,0,0.02)">
+          <select id="manualCat" class="form-control" style="width:100px; height:36px; border: none; background: var(--bg); padding: 0 8px; line-height: normal;"></select>
+          <button class="btn btn-secondary" id="btnManualAdd" style="height:36px; border-radius: 100px; padding: 0 20px; font-weight: 700;">+ 手动添加</button>
+          <div style="width: 1px; background: rgba(0,0,0,0.1); margin: 4px 8px;"></div>
+          <button class="btn btn-primary" id="btnQueueAll" style="height:36px; border-radius: 100px; display:none">全部加入下载</button>
+        </div>
+      </div>
+      <div id="bookGrid" class="book-grid">
+        <div class="empty-state" style="grid-column:1/-1; padding: 80px 32px; background: var(--card); border-radius: var(--radius-md); border: 2px dashed rgba(0,0,0,0.05);">
+          <div style="width: 80px; height: 80px; background: var(--accent-bg); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 24px; animation: float-breath 3s ease-in-out infinite;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" style="width: 38px; height: 38px;"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+          </div>
+          <h4 style="font-size: 20px; font-weight: 700; color: var(--text); margin-bottom: 10px;">炉子里空空如也 🔥</h4>
+          <p style="color: var(--text-sub); font-size: 14px; line-height: 1.8; max-width: 320px; margin: 0 auto;">快去上方挑选书单类型，加点柴火，<br>让炼丹炉运转起来吧！</p>
+        </div>
+      </div>
+
+      <!-- ③ 任务监控 -->
+      <div style="margin-top:48px; border-top: 1px solid rgba(0,0,0,0.05); padding-top: 32px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px">
+          <div>
+            <h3 style="font-size: 22px; font-weight: 700;">下载任务</h3>
+            <!-- 磁盘 -->
+            <div id="diskInfo" style="margin-top:8px; font-size:13px; color:var(--text-muted)"></div>
+          </div>
+          <div class="stat-mini" id="crawlStats"></div>
+        </div>
+        <div class="task-list" id="taskList">
+          <div class="empty-state" style="padding:24px"><p>暂无下载任务</p></div>
+        </div>
+
+        <!-- 日志面板 -->
+        <div class="log-panel">
+          <div class="log-panel-header" onclick="toggleLogPanel()">
+            <h4>&#128196; 后台日志 <span id="logCount" style="font-weight:400; color:var(--text-muted)"></span></h4>
+            <span id="logToggleIcon" style="font-size:12px; color:var(--text-muted)">展开 ▼</span>
+          </div>
+          <div class="log-body" id="logBody"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE: NOVELS -->
+    <section id="page-novels" class="page">
+      <h1 class="title">小说源文件</h1>
+      <p class="desc">上传原始TXT文件，为构建精调数据集提供原典。</p>
+      
+      <div class="upload-zone" id="dropZone">
+        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        <h3 style="margin-bottom:8px">点击或拖拽上传TXT文件</h3>
+        <p class="desc" style="margin:0">支持批量上传</p>
+        <input type="file" id="fileInput" multiple accept=".txt">
+      </div>
+      
+      <h3 style="margin-bottom:16px">文件列表</h3>
+      <div id="novelsList" class="file-list"></div>
+    </section>
+
+    <!-- PAGE: DATASETS -->
+    <section id="page-datasets" class="page">
+      <h1 class="title">数据切片与合成</h1>
+      <p class="desc">使用滑动窗口对长文本进行规整切分，可按需注入 System Prompt 格式化。</p>
+      
+      <div class="split-layout">
+        <div class="split-left card">
+          <div class="form-group">
+            <label class="form-label">选择源文件</label>
+            <div id="datasetNovelsSelect" style="max-height:150px; overflow-y:auto; border:1px solid var(--border); border-radius:var(--radius-sm); padding:12px; background:var(--bg)"></div>
+          </div>
+          <div class="form-group">
+             <label class="form-label">风格标签</label>
+             <input type="text" class="form-control" id="dsStyle" placeholder="例如：修仙爽文">
+          </div>
+          <div class="form-group">
+            <label class="form-label">数据格式</label>
+            <select class="form-control" id="dsFormat">
+              <option value="chat" selected>Chat (Role-based)</option>
+              <option value="completion">Completion</option>
+              <option value="text">Text Only</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">System Prompt</label>
+            <textarea class="form-control" id="dsPrompt">你是一个写{style}小说的专业作家。</textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label">每段字数 (Chunk Size)</label>
+            <div class="slider-row">
+              <input type="range" id="dsChunkSize" min="500" max="4000" step="100" value="2000">
+              <span id="dsChunkVal">2000</span>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">重叠字数 (Overlap)</label>
+            <div class="slider-row">
+              <input type="range" id="dsOverlap" min="0" max="500" step="50" value="200">
+              <span id="dsOverlapVal">200</span>
+            </div>
+          </div>
+          <button class="btn btn-primary" id="btnSlice" style="width:100%; margin-top:auto">开始切片</button>
+        </div>
+        
+        <div class="split-right">
+          <h3 style="margin-bottom:16px">切片预览 (Top 30)</h3>
+          <div id="datasetPreview" style="flex:1; overflow-y:auto; padding-right:8px;">
+             <div class="empty-state">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path></svg>
+              <p>请先在左侧配置并执切片</p>
+             </div>
+          </div>
+        </div>
+      </div>
+      
+      <h3 style="margin-top:32px; margin-bottom:16px">已生成的数据集</h3>
+      <div id="datasetsList" class="dataset-grid"></div>
+    </section>
+
+    <!-- PAGE: TRAINING -->
+    <section id="page-training" class="page">
+      <h1 class="title">模型炼制</h1>
+      <p class="desc">基于已有数据集微调模型，支持实时监控损失曲线。</p>
+      
+      <div class="split-layout" style="height: auto;">
+        <div class="split-left card" style="width: 300px; overflow:visible">
+          <div class="form-group">
+            <label class="form-label">数据集</label>
+            <select class="form-control" id="trDataset"></select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">基础模型</label>
+            <select class="form-control" id="trBaseModel">
+              <option value="Qwen2.5-7B-Instruct">Qwen2.5-7B-Instruct</option>
+              <option value="Qwen2.5-14B-Instruct">Qwen2.5-14B-Instruct</option>
+            </select>
+          </div>
+          <div class="form-group">
+             <label class="form-label">输出名称</label>
+             <input type="text" class="form-control" id="trOutputName" placeholder="my-model-v1">
+          </div>
+          <div class="form-group">
+            <label class="form-label">LoRA Rank</label>
+            <select class="form-control" id="trRank">
+              <option value="8">8</option>
+              <option value="16" selected>16</option>
+              <option value="32">32</option>
+            </select>
+          </div>
+          <div class="form-group">
+             <label class="form-label">Token Budget</label>
+             <input type="number" class="form-control" id="trTokens" value="50000000">
+          </div>
+          <div class="form-group" style="display:flex; align-items:center; gap:8px">
+             <input type="checkbox" id="tr4bit" checked>
+             <label class="form-label" style="margin:0">4-bit 量化</label>
+          </div>
+          <button class="btn btn-primary" id="btnTrainStart" style="width:100%; margin-top:16px">开始训练</button>
+          <button class="btn btn-danger" id="btnTrainStop" style="width:100%; margin-top:16px; display:none">停止训练</button>
+        </div>
+        
+        <div class="split-right" style="width: calc(100% - 332px)">
+          <div class="stat-grid">
+            <div class="stat-box"><div class="label">状态</div><div class="val" id="stStatus" style="color:var(--accent)">Idle</div></div>
+            <div class="stat-box"><div class="label">进度</div><div class="val" id="stProgress">0%</div></div>
+            <div class="stat-box"><div class="label">当前 Loss</div><div class="val" id="stLoss">-</div></div>
+            <div class="stat-box"><div class="label">ETA</div><div class="val" id="stEta">-</div></div>
+          </div>
+          <div class="progress-track"><div class="progress-bar" id="pbTrain"></div></div>
+          <div class="chart-box">
+             <canvas id="lossChart"></canvas>
+             <div id="chartEmpty" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--text-muted); pointer-events:none">等待训练数据...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE: MODELS -->
+    <section id="page-models" class="page">
+       <h1 class="title">模型仓库</h1>
+       <p class="desc">管理已训练的模型权重，支持导出为 GGUF 格式并进行本地测试。</p>
+       <div id="modelsContainer"></div>
+    </section>
+  </main>
+
+  <div class="drawer-overlay" id="drawerOverlay"></div>
+  <div class="drawer" id="testDrawer">
+    <div class="drawer-header">
+       <h3 style="font-size:18px">模型测试</h3>
+       <button class="btn btn-secondary" id="btnCloseDrawer" style="padding:4px 8px">×</button>
+    </div>
+    <div class="drawer-content">
+       <div id="chatBox" style="flex:1; overflow-y:auto; margin-bottom:16px; display:flex; flex-direction:column; gap:8px">
+         <div class="empty-state" style="padding:32px 0"><p>输入系统设定，让模型开始创作</p></div>
+       </div>
+       <div class="form-group" style="margin:0">
+         <textarea id="testPrompt" class="form-control" placeholder="输入提示词..." style="margin-bottom:8px"></textarea>
+         <button class="btn btn-primary" id="btnTestGen" style="width:100%">提问</button>
+       </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    const API_BASE = '/api';
+    let currentPolling = null;
+    let wsConnection = null;
+    let currentTestModelId = null;
+
+    function $(selector) { return document.querySelector(selector); }
+    function $$(selector) { return document.querySelectorAll(selector); }
+    
+    function formatBytes(bytes) {
+      if (!bytes || bytes === 0) return '0 B';
+      const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+    
+    function formatDate(raw) {
+      if(!raw) return '-';
+      return new Date(raw).toLocaleString('zh-CN', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+    }
+
+    function showToast(msg, type = 'info') {
+      const c = $('#toastContainer');
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      let icon = '';
+      if(type==='success') icon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      if(type==='error') icon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>';
+      el.innerHTML = `${icon}<span>${msg}</span>`;
+      c.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('fade-out');
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    }
+
+    async function api(path, options = {}) {
+      try {
+        const res = await fetch(`${API_BASE}${path}`, options);
+        if(!res.ok) {
+           let errStr = res.statusText;
+           try{ const e = await res.json(); errStr = e.detail || errStr; }catch(e){}
+           throw new Error(errStr);
+        }
+        return res.status === 204 ? null : await res.json();
+      } catch(e) {
+        showToast(e.message, 'error');
+        throw e;
+      }
+    }
+
+    function handleRoute() {
+      let hash = window.location.hash || '#novels';
+      $$('.nav-item').forEach(el => el.classList.remove('active'));
+      const activeNav = $(`nav a[href="${hash}"]`);
+      if(activeNav) activeNav.classList.add('active');
+
+      $$('.page').forEach(el => el.classList.remove('active'));
+      const pageId = `page-${hash.replace('#', '')}`;
+      const pageEl = $(`#${pageId}`);
+      if(pageEl) pageEl.classList.add('active');
+
+      if(hash === '#crawler') initCrawlerPage();
+      if(hash === '#novels') loadNovels();
+      if(hash === '#datasets') { loadNovelsForDataset(); loadDatasets(); }
+      if(hash === '#training') { loadDatasetsForTraining(); checkTrainingStatus(); }
+      if(hash === '#models') loadModels();
+    }
+    
+    window.addEventListener('hashchange', handleRoute);
+
+    // Initializations
+    document.addEventListener('DOMContentLoaded', () => {
+      handleRoute();
+      initSliders();
+      initUploader();
+      initChart();
+    });
+
+    // ---------------- Novels ----------------
+    function initUploader() {
+      const dropZone = $('#dropZone');
+      const fileInput = $('#fileInput');
+      dropZone.onclick = () => fileInput.click();
+      dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('dragover'); }
+      dropZone.ondragleave = (e) => { e.preventDefault(); dropZone.classList.remove('dragover'); }
+      dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove('dragover'); if(e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files); }
+      fileInput.onchange = (e) => { if(e.target.files.length) uploadFiles(e.target.files); fileInput.value = ''; }
+    }
+
+    async function uploadFiles(files) {
+      if(!files.length) return;
+      const validFiles = Array.from(files).filter(f => f.name.endsWith('.txt'));
+      if(!validFiles.length) return showToast('只支持上传 .txt 文件', 'error');
+      const formData = new FormData();
+      validFiles.forEach(f => formData.append('files', f));
+      showToast(`正在上传 ${validFiles.length} 个文件...`, 'info');
+      try {
+        await api('/novels/upload', { method: 'POST', body: formData });
+        showToast('上传成功', 'success');
+        loadNovels();
+      } catch(e) {}
+    }
+
+    async function loadNovels() {
+      try {
+        const novels = await api('/novels');
+        const c = $('#novelsList');
+        if(!novels || novels.length===0) {
+          c.innerHTML = `<div class="empty-state" style="grid-column: 1/-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+            <p>还没有上传任何小说，拖拽文件开始吧</p>
+          </div>`;
+          return;
+        }
+        c.innerHTML = novels.map(n => `
+          <div class="file-card">
+            <div class="file-info">
+              <h4 title="${n.name}">${n.name}</h4>
+              <div class="meta">${formatBytes(n.size)} · ${n.upload_time || '-'}</div>
+            </div>
+            <button class="btn btn-secondary" style="padding:4px; border:none" onclick="deleteNovel('${n.id}')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            </button>
+          </div>
+        `).join('');
+      } catch(e) {}
+    }
+
+    window.deleteNovel = async (id) => {
+      try {
+        await api(`/novels/${id}`, { method: 'DELETE' });
+        showToast('删除成功', 'success');
+        loadNovels();
+      } catch(e) {}
+    }
+
+    // ---------------- Datasets ----------------
+    function initSliders() {
+      $('#dsChunkSize').oninput = e => $('#dsChunkVal').textContent = e.target.value;
+      $('#dsOverlap').oninput = e => $('#dsOverlapVal').textContent = e.target.value;
+    }
+
+    async function loadNovelsForDataset() {
+      try {
+        const novels = await api('/novels');
+        const c = $('#datasetNovelsSelect');
+        if(!novels.length) c.innerHTML = '<p style="color:var(--text-muted);font-size:12px">请先上传小说</p>';
+        else {
+          c.innerHTML = novels.map(n => `
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin-bottom:8px">
+              <input type="checkbox" value="${n.id}" checked>
+              <span style="font-size:13px">${n.name}</span>
+            </label>
+          `).join('');
+        }
+      } catch{}
+    }
+
+    $('#btnSlice').onclick = async () => {
+      const novel_ids = Array.from($$('#datasetNovelsSelect input:checked')).map(el => el.value);
+      if(!novel_ids.length) return showToast('请至少选择一本小说', 'error');
+      
+      const payload = {
+        novel_ids,
+        style_label: $('#dsStyle').value || '未知风格',
+        format: $('#dsFormat').value,
+        system_prompt: $('#dsPrompt').value,
+        chunk_size: parseInt($('#dsChunkSize').value),
+        overlap: parseInt($('#dsOverlap').value)
+      };
+
+      const btn = $('#btnSlice');
+      btn.innerHTML = '<span class="spinner"></span> 切片中...';
+      btn.disabled = true;
+
+      try {
+        const ds = await api('/datasets/slice', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        showToast(`数据集生成成功！共 ${ds.sample_count} 条样本`, 'success');
+        loadDatasets();
+        loadDatasetPreview(ds.dataset_id);
+      } catch(e) {} finally {
+        btn.innerHTML = '开始切片';
+        btn.disabled = false;
+      }
+    };
+
+    async function loadDatasets() {
+      try {
+        const d = await api('/datasets');
+        const c = $('#datasetsList');
+        if(!d.length) { c.innerHTML=''; return; }
+        c.innerHTML = d.map(item => `
+          <div class="card" style="padding:16px; cursor:pointer" onclick="loadDatasetPreview('${item.id}')">
+            <div>
+              <span class="badge" style="margin-bottom:8px">${item.format || 'chat'}</span>
+              <h4 style="margin-bottom:4px; font-size:16px">${item.style_label || item.id}</h4>
+              <div style="font-size:12px; color:var(--text-sub)">${item.sample_count} 样本 · ${item.created_at || '-'}</div>
+            </div>
+          </div>
+        `).join('');
+      } catch{}
+    }
+
+    async function loadDatasetPreview(id) {
+      try {
+        const p = await api(`/datasets/${id}/preview?limit=30`);
+        const c = $('#datasetPreview');
+        c.innerHTML = `<h4 style="margin-bottom:12px">预览 Dataset: ${id.substring(0,8)}</h4>` + p.map(s => {
+          // 从不同格式中提取文本预览
+          let preview = '';
+          if (s.messages) preview = (s.messages[2]?.content || s.messages[0]?.content || '').substring(0, 150);
+          else if (s.text) preview = s.text.substring(0, 150);
+          else if (s.completion) preview = s.completion.substring(0, 150);
+          return `
+          <div class="preview-card ${s.excluded?'excluded':''}" id="sc-${s.id}">
+            <div style="position:absolute; top:12px; right:12px">
+               <button class="btn btn-secondary" style="padding:2px 8px; font-size:12px" onclick="toggleSample('${id}', '${s.id}', ${!s.excluded}, event)">
+                 ${s.excluded ? '恢复' : '排除'}
+               </button>
+            </div>
+             ${s.excluded? '<span class="badge" style="background:var(--border);color:var(--text-sub);margin-bottom:8px">已排除</span>':''}
+             <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px">${s.source || ''} · ${s.token_count || 0}字</div>
+             <div class="preview-content">${preview}...</div>
+          </div>`;
+        }).join('');
+      } catch{}
+    }
+
+    window.toggleSample = async (dsId, sId, exclude, e) => {
+      e.stopPropagation();
+      try {
+        await api(`/datasets/${dsId}/samples/${sId}`, {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({excluded: exclude})
+        });
+        const card = $(`#sc-${sId}`);
+        const btn = card.querySelector('button');
+        if(exclude) {
+          card.classList.add('excluded');
+          btn.textContent = '恢复';
+          btn.onclick = (ev) => toggleSample(dsId, sId, false, ev);
+        } else {
+          card.classList.remove('excluded');
+          btn.textContent = '排除';
+          btn.onclick = (ev) => toggleSample(dsId, sId, true, ev);
+        }
+      } catch{}
+    };
+
+    // ---------------- Training ----------------
+    let chartCtx, chartData = { labels: [], train: [], val: [] };
+
+    function initChart() {
+      const canvas = document.getElementById('lossChart');
+      if(canvas) {
+        chartCtx = canvas.getContext('2d');
+        window.addEventListener('resize', drawChart);
+      }
+    }
+
+    function drawChart() {
+      const canvas = document.getElementById('lossChart');
+      if(!canvas || !chartCtx) return;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width - 32;
+      canvas.height = rect.height - 32;
+
+      if(!chartData.labels.length) {
+        $('#chartEmpty').style.display = 'flex';
+        chartCtx.clearRect(0,0,canvas.width,canvas.height);
+        return;
+      }
+      $('#chartEmpty').style.display = 'none';
+
+      const w = canvas.width, h = canvas.height;
+      const pad = {t: 20, r: 20, b:30, l:40};
+      let maxL = 0, minL = 999;
+      const allVals = [...chartData.train, ...chartData.val].filter(v=>v!==null);
+      if(!allVals.length) return;
+      allVals.forEach(v=>{ if(v>maxL) maxL=v; if(v<minL) minL=v; });
+      maxL *= 1.1; minL = Math.max(0, minL * 0.9);
+
+      chartCtx.clearRect(0,0,w,h);
+      
+      const getX = i => pad.l + (w-pad.l-pad.r) * (i / Math.max(1, chartData.labels.length-1 || 1));
+      const getY = v => h - pad.b - (h-pad.t-pad.b) * ((v-minL)/(maxL-minL||1));
+
+      // Draw Grid
+      chartCtx.strokeStyle = 'rgba(196,94,40,0.1)';
+      chartCtx.lineWidth = 1;
+      chartCtx.beginPath();
+      for(let i=1; i<5; i++) {
+        let y = pad.t + (h-pad.t-pad.b)*(i/5);
+        chartCtx.moveTo(pad.l, y); chartCtx.lineTo(w-pad.r, y);
+      }
+      chartCtx.stroke();
+
+      // Train line
+      chartCtx.beginPath();
+      chartCtx.strokeStyle = '#c45e28';
+      chartCtx.lineWidth = 2;
+      chartData.train.forEach((v, i) => { if(i===0) chartCtx.moveTo(getX(i), getY(v)); else chartCtx.lineTo(getX(i), getY(v)); });
+      chartCtx.stroke();
+
+      // Val line (dashed)
+      if(chartData.val.some(v=>v!==null)){
+         chartCtx.beginPath();
+         chartCtx.strokeStyle = '#e23636';
+         chartCtx.setLineDash([5,5]);
+         let first = true;
+         chartData.val.forEach((v, i) => {
+           if(v===null) return;
+           if(first) { chartCtx.moveTo(getX(i), getY(v)); first=false;}
+           else chartCtx.lineTo(getX(i), getY(v));
+         });
+         chartCtx.stroke();
+         chartCtx.setLineDash([]);
+      }
+    }
+
+    async function loadDatasetsForTraining() {
+      try {
+        const val = $('#trDataset').value;
+        const d = await api('/datasets');
+        const c = $('#trDataset');
+        if(!d.length) { c.innerHTML='<option disabled selected>无数据集</option>'; return; }
+        c.innerHTML = d.map(i => `<option value="${i.id}">[${i.format||'chat'}] ${i.style_label||i.id} (${i.sample_count}条)</option>`).join('');
+        if(val && c.querySelector(`[value="${val}"]`)) c.value = val;
+      } catch{}
+    }
+
+    $('#btnTrainStart').onclick = async () => {
+      const payload = {
+        dataset_id: $('#trDataset').value,
+        base_model: 'Qwen/' + $('#trBaseModel').value,
+        output_name: $('#trOutputName').value || 'novel-lora-model',
+        lora_r: parseInt($('#trRank').value),
+        lora_alpha: parseInt($('#trRank').value),
+        token_budget: parseInt($('#trTokens').value),
+        warmup_ratio: 0.03,
+        load_in_4bit: $('#tr4bit').checked
+      };
+
+      try {
+        const res = await api('/training/start', {
+          method: 'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify(payload)
+        });
+        showToast('训练已开始', 'success');
+        startTracking(res.run_id);
+      } catch(e) {}
+    }
+
+    $('#btnTrainStop').onclick = async () => {
+       const runId = $('#btnTrainStop').getAttribute('data-runid');
+       if(!runId) return;
+       try {
+         await api(`/training/${runId}/stop`, {method:'POST'});
+         showToast('已发送停止指令', 'info');
+       } catch(e) {}
+    }
+
+    async function checkTrainingStatus() {
+       try {
+         const hist = await api('/training/history');
+         if(hist && hist.length>0) {
+            const latest = hist[0];
+            // last_event_type 为 progress/start/info 时说明训练还在进行
+            const activeTypes = ['progress', 'start', 'info', 'queued'];
+            if(activeTypes.includes(latest.last_event_type)) startTracking(latest.run_id);
+         }
+       } catch(e) {}
+    }
+
+    function startTracking(runId) {
+       $('#btnTrainStart').style.display='none';
+       $('#btnTrainStop').style.display='block';
+       $('#btnTrainStop').setAttribute('data-runid', runId);
+       $('#stStatus').textContent = 'Connecting...';
+       
+       chartData = { labels: [], train: [], val: [] };
+       drawChart();
+       connectWS(runId);
+    }
+
+    function connectWS(runId) {
+      if(wsConnection) wsConnection.close();
+      const proto = location.protocol==='https:'?'wss://':'ws://';
+      const url = `${proto}${location.host}${API_BASE}/training/ws/${runId}`;
+      wsConnection = new WebSocket(url);
+      
+      wsConnection.onopen = () => {
+         $('#stStatus').textContent = 'Running';
+      };
+      
+      wsConnection.onmessage = (e) => {
+         let data;
+         try { data = JSON.parse(e.data); } catch { return; }
+
+         // info/start/queued 仅更新状态文字
+         if(['info','start','queued'].includes(data.type)) {
+           $('#stStatus').textContent = data.message || data.type;
+           return;
+         }
+
+         if(data.type === 'progress') {
+           const curStep = data.step || 0;
+           const tot = data.total_steps || 1;
+           const pct = data.progress || Math.floor((curStep/tot)*100);
+
+           $('#stProgress').textContent = `${pct}% (${curStep}/${tot})`;
+           $('#pbTrain').style.width = `${pct}%`;
+           $('#stStatus').textContent = 'Running';
+           $('#stLoss').textContent = data.loss ? data.loss.toFixed(4) : '-';
+
+           if(data.eta_seconds) {
+             const h = Math.floor(data.eta_seconds/3600);
+             const m = Math.floor((data.eta_seconds%3600)/60);
+             $('#stEta').textContent = `约 ${h}h ${m}m`;
+           }
+
+           chartData.labels.push(curStep);
+           chartData.train.push(data.loss || 0);
+           chartData.val.push(data.val_loss || null);
+           drawChart();
+         }
+
+         if(['done','error','stopped'].includes(data.type)) {
+            $('#stStatus').textContent = data.type.toUpperCase();
+            $('#btnTrainStart').style.display='block';
+            $('#btnTrainStop').style.display='none';
+            if(data.type==='done') showToast('训练完成！', 'success');
+            else showToast(`训练结束: ${data.type}`, 'info');
+            wsConnection.close();
+         }
+      };
+    }
+
+    // ---------------- Models ----------------
+    async function loadModels() {
+      try {
+        // 后端返回 {adapter:[], merged:[], gguf:[]}
+        const models = await api('/models');
+        const c = $('#modelsContainer');
+
+        const total = (models.adapter||[]).length + (models.merged||[]).length + (models.gguf||[]).length;
+        if(total === 0) {
+          c.innerHTML = `<div class="empty-state">
+             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+             <p>模型库空空如也，去练一炉吧</p>
+          </div>`;
+          return;
+        }
+
+        const titleMap = {adapter:'Adapter (LoRA)', merged:'Merged Full Model', gguf:'GGUF'};
+        let html = '';
+
+        for(const k of ['adapter','merged','gguf']) {
+          const group = models[k] || [];
+          if(!group.length) continue;
+          html += `<div style="margin-bottom:32px">
+            <h3 style="margin-bottom:16px; border-bottom:1px solid var(--border); padding-bottom:8px">${titleMap[k]}</h3>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(350px,1fr)); gap:16px">
+               ${group.map(m => `
+                 <div class="card">
+                   <div style="display:flex; justify-content:space-between; margin-bottom:12px">
+                      <h4 style="font-size:16px">${m.name || m.id}</h4>
+                      ${k==='gguf'?`<span class="badge">${m.quant||'GGUF'}</span>`:''}
+                   </div>
+                   <div style="font-size:12px; color:var(--text-sub); margin-bottom:16px; line-height:1.8">
+                      ${m.base_model ? `<div>Base: ${m.base_model}</div>` : ''}
+                      ${m.size_mb ? `<div>Size: ${m.size_mb} MB</div>` : ''}
+                      ${m.style ? `<div>风格: ${m.style}</div>` : ''}
+                      <div>Created: ${m.created_at || '-'}</div>
+                   </div>
+                   <div style="display:flex; gap:8px">
+                      ${k!=='gguf' ? `<button class="btn btn-primary" style="flex:1" onclick="openTestDrawer('${m.id}')">测试生成</button>` : ''}
+                      ${k==='adapter' ? `<button class="btn btn-secondary" style="flex:1" onclick="exportGGuf('${m.id}')">导出 GGUF</button>` : ''}
+                      <button class="btn btn-secondary" style="padding:8px 12px; color:var(--danger)" onclick="deleteModel('${m.id}','${k}')">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                      </button>
+                   </div>
+                 </div>
+               `).join('')}
+            </div>
+          </div>`;
+        }
+        c.innerHTML = html;
+      } catch{}
+    }
+
+    window.exportGGuf = async (id) => {
+       showToast('后台开始合并并导出GGUF，耗时较长请留意终端', 'info');
+       try { await api(`/models/${id}/export`, {method:'POST'}); showToast('GGUF 导出完成！', 'success'); loadModels(); } catch{}
+    }
+
+    window.deleteModel = async (id, layer) => {
+       if(!confirm('确定删除这个模型吗？')) return;
+       try { await api(`/models/${id}?layer=${layer}`, {method:'DELETE'}); showToast('删除成功', 'success'); loadModels(); } catch{}
+    }
+
+    // ---------------- Drawer ----------------
+    function openTestDrawer(modelId) {
+      currentTestModelId = modelId;
+      $('#drawerOverlay').classList.add('active');
+      $('#testDrawer').classList.add('active');
+      $('#chatBox').innerHTML = `<div class="empty-state" style="padding:32px 0"><p>输入系统设定，让模型开始创作</p></div>`;
+      $('#testPrompt').value = '';
+    }
+
+    $('#btnCloseDrawer').onclick = $('#drawerOverlay').onclick = () => {
+      $('#drawerOverlay').classList.remove('active');
+      $('#testDrawer').classList.remove('active');
+    };
+
+    $('#btnTestGen').onclick = async () => {
+      const prompt = $('#testPrompt').value.trim();
+      if(!prompt) return;
+      const box = $('#chatBox');
+      if(box.querySelector('.empty-state')) box.innerHTML = '';
+      
+      const userBubble = document.createElement('div');
+      userBubble.className = 'chat-bubble user';
+      userBubble.textContent = prompt;
+      box.appendChild(userBubble);
+      
+      const aiBubble = document.createElement('div');
+      aiBubble.className = 'chat-bubble ai';
+      aiBubble.innerHTML = '<span class="spinner primary"></span> 思考中...';
+      box.appendChild(aiBubble);
+      box.scrollTop = box.scrollHeight;
+      
+      $('#btnTestGen').disabled = true;
+      $('#testPrompt').value = '';
+
+      try {
+        const res = await api(`/models/${currentTestModelId}/test`, {
+          method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, max_new_tokens: 500})
+        });
+        aiBubble.innerHTML = (res.result || '').replace(/\n/g, '<br/>');
+      } catch(e) {
+        aiBubble.textContent = '生成失败: ' + e.message;
+        aiBubble.style.color = 'var(--danger)';
+      } finally {
+        $('#btnTestGen').disabled = false;
+        box.scrollTop = box.scrollHeight;
+      }
+    };
+
+    // ════════════════════════════════════════════════════════
+    // ────────────── CRAWLER PAGE ────────────────────────────
+    // ════════════════════════════════════════════════════════
+    let crawlerWS = null;
+    let crawlerInited = false;
+    let allBooks = [];   // 当前书单
+
+    async function initCrawlerPage() {
+      // 初始化类型 chips
+      if (!crawlerInited) {
+        crawlerInited = true;
+        $('#crawlLimit').oninput = e => $('#crawlLimitVal').textContent = e.target.value;
+        const res = await api('/crawler/categories').catch(() => null);
+        const cats = res?.categories || ['都市','玄幻','修仙','女频言情','悬疑','科幻'];
+        const chips = $('#catChips');
+        chips.innerHTML = cats.map(c =>
+          `<span class="cat-chip active" data-cat="${c}" onclick="toggleCat(this)">${c}</span>`
+        ).join('');
+        // 填充手动选择框
+        $('#manualCat').innerHTML = cats.map(c => `<option>${c}</option>`).join('');
+      }
+      connectCrawlerWS();
+      loadCrawlerStats();
+      startLogPolling();   // 备用轮询，WS 失败时仍可看到日志
+    }
+
+    window.toggleCat = (el) => el.classList.toggle('active');
+
+    // 抓取书单
+    $('#btnFetch') && ($('#btnFetch').onclick = async () => {
+      const selectedCats = Array.from($$('#catChips .cat-chip.active')).map(el => el.dataset.cat);
+      if (!selectedCats.length) return showToast('请至少选择一个类型', 'error');
+      const limit = parseInt($('#crawlLimit').value);
+
+      const btn = $('#btnFetch');
+      btn.innerHTML = '<span class="spinner"></span> 抓取中...';
+      btn.disabled = true;
+
+      allBooks = [];
+      const grid = $('#bookGrid');
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1"><span class="spinner primary"></span><p style="margin-top:12px">正在从番茄完结榜抓取...</p></div>';
+
+      for (const cat of selectedCats) {
+        try {
+          const res = await api('/crawler/fanqie/search', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({category: cat, limit})
+          });
+          allBooks.push(...(res.books || []));
+        } catch(e) {
+          showToast(`抓取「${cat}」失败`, 'error');
+        }
+      }
+
+      btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>抓取书单';
+      btn.disabled = false;
+
+      // 强制刷新日志（让用户看到番茄抓取过程）
+      try {
+        const r = await api('/crawler/logs?since=0');
+        if (r.logs) {
+          renderLogPanel(r.logs);
+          // 自动展开日志面板
+          if (!logPanelOpen) toggleLogPanel();
+        }
+      } catch{}
+
+      renderBookGrid(allBooks);
+      const summary = selectedCats.map(c => {
+        const cnt = allBooks.filter(b => b.category === c).length;
+        return `${c} ${cnt}本`;
+      }).join(' · ');
+      $('#crawlSummary').textContent = `共抓到 ${allBooks.length} 本 — ${summary}`;
+      if (allBooks.length > 0) $('#btnQueueAll').style.display = 'flex';
+    });
+
+    function renderBookGrid(books) {
+      const grid = $('#bookGrid');
+      $('#bookCountBadge').textContent = books.length ? `(${books.length})` : '';
+      if (!books.length) {
+        grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1; padding: 64px 32px;"><p>未找到结果，尝试换个类型或减少数量</p></div>';
+        return;
+      }
+      grid.innerHTML = books.map((b, i) => {
+        const qs = b.queue_status;
+        const added = qs && qs !== 'FAILED' && qs !== 'CANCELLED';
+        const statusLabel = qs === 'DONE' ? '✅ 已完成' : qs === 'DOWNLOADING' ? '⏬ 下载中' : qs === 'QUEUED' ? '⏳ 排队中' : '';
+        const wc = b.word_count ? `${(b.word_count/10000).toFixed(1)}万字` : '';
+        return `
+          <div class="book-card" id="book-${i}">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start">
+              <h4>${b.title}</h4>
+              <span class="badge">${b.category || ''}</span>
+            </div>
+            ${b.author ? `<div class="book-meta">作者：${b.author} ${wc ? '· '+wc : ''}</div>` : ''}
+            ${b.summary ? `<p class="book-desc">${b.summary}</p>` : ''}
+            <div style="display:flex; gap:8px; margin-top:8px">
+              ${added
+                ? `<div style="flex: 1; display:flex; align-items:center; justify-content:center; border-radius:var(--radius-sm); font-size:13px; font-weight:600; background: ${qs==='DONE'?'var(--success-bg)':qs==='FAILED'?'var(--danger-bg)':'var(--accent-bg)'}; color: ${qs==='DONE'?'var(--success)':qs==='FAILED'?'var(--danger)':'var(--accent)'}; height: 36px; border: 1px solid rgba(0,0,0,0.05);">${statusLabel}</div>`
+                : `<button class="btn btn-primary" style="flex:1; font-size:13px; font-weight: 700; height: 36px; box-shadow: none;" onclick="queueBook(${i})">加入下载</button>`
+              }
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    window.queueBook = async (idx) => {
+      const book = allBooks[idx];
+      if (!book) return;
+      try {
+        await api('/crawler/queue', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({title: book.title, category: book.category})
+        });
+        book.queue_status = 'QUEUED';
+        // 更新单张卡片按钮
+        const card = $(`#book-${idx}`);
+        if (card) {
+          const btn = card.querySelector('button.btn-primary');
+          if (btn) {
+            btn.outerHTML = `<span style="font-size:12px; color:var(--success); font-weight:600">⏳ 排队中</span>`;
+          }
+        }
+        showToast(`「${book.title}」已加入队列`, 'success');
+      } catch(e) {}
+    };
+
+    // 全部加入队列
+    $('#btnQueueAll') && ($('#btnQueueAll').onclick = async () => {
+      const unqueued = allBooks.filter(b => !b.queue_status || b.queue_status === 'FAILED' || b.queue_status === 'CANCELLED');
+      if (!unqueued.length) return showToast('所有书已在队列中', 'info');
+      const estMB = unqueued.length * 8;
+      if (!confirm(`将 ${unqueued.length} 本书加入下载队列（预计占用约 ${estMB} MB），确定吗？`)) return;
+      for (const [i, b] of allBooks.entries()) {
+        if (!b.queue_status || b.queue_status === 'FAILED' || b.queue_status === 'CANCELLED') {
+          try {
+            await api('/crawler/queue', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({title: b.title, category: b.category})
+            });
+            b.queue_status = 'QUEUED';
+          } catch(e) {}
+        }
+      }
+      renderBookGrid(allBooks);
+      showToast(`${unqueued.length} 本已加入下载队列`, 'success');
+    });
+
+    // 手动输入
+    $('#btnManualAdd') && ($('#btnManualAdd').onclick = async () => {
+      const title = $('#manualTitle').value.trim();
+      const category = $('#manualCat').value;
+      if (!title) return showToast('请输入书名', 'error');
+      try {
+        await api('/crawler/queue', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({title, category})
+        });
+        $('#manualTitle').value = '';
+        showToast(`「${title}」已加入队列`, 'success');
+      } catch(e) {}
+    });
+
+    // WebSocket 实时进度
+    let logPanelOpen = false;
+    function toggleLogPanel() {
+      logPanelOpen = !logPanelOpen;
+      const body = $('#logBody');
+      const icon = $('#logToggleIcon');
+      if (body) body.classList.toggle('open', logPanelOpen);
+      if (icon) icon.textContent = logPanelOpen ? '收起 ▲' : '展开 ▼';
+    }
+
+    function connectCrawlerWS() {
+      if (crawlerWS && crawlerWS.readyState <= 1) return;
+      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      crawlerWS = new WebSocket(`${proto}${location.host}/api/crawler/ws`);
+      crawlerWS.onmessage = (e) => {
+        try {
+          const frame = JSON.parse(e.data);
+          // 新格式: {tasks, logs}
+          if (frame.tasks && Array.isArray(frame.tasks)) {
+            renderTaskList(frame.tasks);
+          } else if (Array.isArray(frame)) {
+            // 已厄化兼容旧格式
+            renderTaskList(frame);
+          }
+          if (frame.logs && Array.isArray(frame.logs)) {
+            renderLogPanel(frame.logs);
+          }
+        } catch{}
+      };
+      crawlerWS.onclose = () => {
+        setTimeout(() => {
+          if (window.location.hash === '#crawler') connectCrawlerWS();
+        }, 3000);
+      };
+      // 心跳
+      setInterval(() => {
+        if (crawlerWS?.readyState === 1) crawlerWS.send('ping');
+      }, 30000);
+    }
+
+    function renderTaskList(tasks) {
+      // ── 同步书单卡片状态 ─────────────────────────────────────────────
+      if (allBooks.length > 0) {
+        const taskByTitle = {};
+        tasks.forEach(t => { taskByTitle[t.title] = t.status; });
+        let changed = false;
+        allBooks.forEach(b => {
+          const ts = taskByTitle[b.title];
+          if (ts && b.queue_status !== ts) {
+            b.queue_status = ts;
+            changed = true;
+          }
+          // 如果任务已失败/取消，允许重新加入（清除 queue_status）
+          if (ts === 'FAILED' || ts === 'CANCELLED') {
+            b.queue_status = null;
+            changed = true;
+          }
+        });
+        if (changed) renderBookGrid(allBooks);
+      }
+      // ────────────────────────────────────────────────────────────────
+
+      const c = $('#taskList');
+      if (!tasks.length) {
+        c.innerHTML = '<div class="empty-state" style="padding:24px"><p>暂无下载任务</p></div>';
+        return;
+      }
+      c.innerHTML = tasks.map(t => {
+        const pct = t.total > 0 ? Math.floor(t.progress / t.total * 100) : 0;
+        const statusText = {
+          QUEUED: '等待中', SEARCHING: '搜索中', DOWNLOADING: `${t.progress}/${t.total}章`,
+          CLEANING: '清洗中', DONE: '完成', FAILED: '失败', CANCELLED: '已取消'
+        }[t.status] || t.status;
+        const isDone = t.status === 'DONE';
+        const isFailed = t.status === 'FAILED' || t.status === 'CANCELLED';
+        return `
+          <div class="task-row" data-task-id="${t.id}">
+            <div class="task-name" title="${t.title}">${t.title}
+              ${t.category ? `<span class="badge" style="margin-left:6px;font-size:10px">${t.category}</span>` : ''}
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; flex-shrink:0; width:320px; justify-content:flex-end">
+              <div class="task-progress" style="width:140px; flex-shrink:0">
+                <div class="progress-track" style="margin:0">
+                  <div class="progress-bar" style="width:${pct}%;${isDone?'background:var(--success)':''}${isFailed?'background:var(--danger)':''}"></div>
+                </div>
+              </div>
+              <div class="task-status ${t.status}" style="min-width:64px; text-align:center; flex-shrink:0">${statusText}</div>
+              <div style="min-width:72px; flex-shrink:0; text-align:right">
+                ${isDone
+                  ? `<button class="btn btn-primary" style="font-size:12px; padding:4px 12px; white-space:nowrap" onclick="jumpToSlice('${t.title}')">切片 →</button>`
+                  : `<button class="btn" style="font-size:12px; padding:4px 12px; white-space:nowrap; background:var(--danger); color:white; box-shadow:0 4px 12px rgba(217,46,46,0.25);" onclick="cancelTask('${t.id}')" title="${t.message || ''}">${isFailed?'删除':'取消'}</button>`
+                }
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    window.cancelTask = async (id) => {
+      try {
+        await api(`/crawler/tasks/${id}`, {method:'DELETE'});
+        // 立即从 UI 移除该行，不等 WebSocket 推送
+        const row = document.querySelector(`[data-task-id="${id}"]`);
+        if (row) row.remove();
+        // 重新拉一次任务列表刷新统计
+        const res = await api('/crawler/tasks').catch(() => null);
+        if (res?.tasks) renderTaskList(res.tasks);
+        loadCrawlerStats();
+      } catch(e) {
+        showToast('删除失败: ' + e.message, 'error');
+      }
+    };
+
+    window.jumpToSlice = (title) => {
+      // 切换到数据集页，并预填风格标签
+      location.hash = '#datasets';
+      setTimeout(() => { if ($('#dsStyle')) $('#dsStyle').value = title; }, 200);
+    };
+
+    async function loadCrawlerStats() {
+      try {
+        const s = await api('/crawler/stats');
+        const statsEl = $('#crawlStats');
+        if (statsEl) {
+          statsEl.innerHTML = [
+            {v: s.total_downloaded, l: '已完成'},
+            {v: s.queued + s.downloading, l: '进行中'},
+            {v: s.failed, l: '失败'},
+          ].map(item => `
+            <div class="stat-mini-box">
+              <div class="sv">${item.v}</div>
+              <div class="sl">${item.l}</div>
+            </div>`).join('');
+        }
+        const diskEl = $('#diskInfo');
+        if (diskEl && s.disk_free_gb !== undefined) {
+          const total = s.disk_used_gb + s.disk_free_gb;
+          const pct = Math.round(s.disk_used_gb / total * 100);
+          diskEl.innerHTML = `
+            <span>磁盘：已用 ${s.disk_used_gb} GB / 可用 ${s.disk_free_gb} GB</span>
+            <div class="disk-bar" style="width:200px; margin-top:4px">
+              <div class="disk-fill" style="width:${pct}%;${s.disk_free_gb < 2 ? 'background:var(--danger)':''}"></div>
+            </div>
+            ${s.disk_free_gb < 2 ? '<span style="color:var(--danger); margin-left:8px">⚠️ 磁盘空间不足</span>' : ''}`;
+        }
+      } catch(e) {}
+    }
+
+    // 日志面板渲染
+    function renderLogPanel(logs) {
+      const body = $('#logBody');
+      const countEl = $('#logCount');
+      if (!body) return;
+      if (countEl) countEl.textContent = logs.length ? `(${logs.length}条)` : '';
+      if (!logs.length) { body.innerHTML = '<span style="color:#5a4a38">暂无日志...</span>'; return; }
+      // 只渲染最近 100 条，避免 DOM 过大
+      const recent = logs.slice(-100);
+      body.innerHTML = recent.map(e => {
+        const level = e.level || 'INFO';
+        return `<div class="log-entry"><span class="log-time">${e.time}</span><span class="log-level ${level}">${level}</span><span class="log-msg">${e.msg}</span></div>`;
+      }).join('');
+      // 自动滚动到底部
+      body.scrollTop = body.scrollHeight;
+    }
+
+    // 日志轮询（WebSocket 断开时的备用方案）
+    let _logPollInterval = null;
+    function startLogPolling() {
+      if (_logPollInterval) return;
+      _logPollInterval = setInterval(async () => {
+        if (window.location.hash !== '#crawler') return;
+        try {
+          const r = await api('/crawler/logs?since=0');
+          if (r.logs) renderLogPanel(r.logs);
+        } catch{}
+      }, 2000);
+    }
+  </script>
+</body>
+</html>

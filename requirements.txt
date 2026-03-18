@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+python-multipart
+websockets
+chardet
+pydantic>=2.0
+datasets
+httpx
+aiofiles
+lxml
+opencc-python-reimplemented
+
+# Training dependencies — install separately with matching CUDA version:
+# See: https://github.com/unslothai/unsloth?tab=readme-ov-file#-installation-instructions
+# pip install torch --index-url https://download.pytorch.org/whl/cu121
+# pip install unsloth
+# pip install trl peft transformers bitsandbytes accelerate
