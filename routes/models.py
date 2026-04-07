@@ -1,6 +1,7 @@
 """
 routes/models.py — 模型库（adapter/merged/gguf 三层）
 """
+import torch
 import json
 import shutil
 from pathlib import Path
@@ -70,14 +71,23 @@ def test_model(model_id: str, req: TestRequest):
     if not adapter_dir.exists():
         raise HTTPException(404, "Model not found")
     try:
-        from unsloth import FastLanguageModel
-        import torch
-        model, tokenizer = FastLanguageModel.from_pretrained(
-            model_name=str(adapter_dir),
-            max_seq_length=2048,
-            load_in_4bit=True,
+        from peft import PeftModel, PeftConfig
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        # 加载PEFT配置和模型
+        peft_config = PeftConfig.from_pretrained(str(adapter_dir))
+        # 加载基础模型
+        model = AutoModelForCausalLM.from_pretrained(
+            peft_config.base_model_name_or_path,
+            device_map="mps",
+            torch_dtype=torch.bfloat16,
+            trust_remote_code=True,
+            load_in_4bit=True
         )
-        FastLanguageModel.for_inference(model)
+        # 加载LoRA权重
+        model = PeftModel.from_pretrained(model, str(adapter_dir))
+        model.eval()
+        # 加载分词器
+        tokenizer = AutoTokenizer.from_pretrained(peft_config.base_model_name_or_path, trust_remote_code=True)
 
         info_path = adapter_dir / "model_info.json"
         info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}

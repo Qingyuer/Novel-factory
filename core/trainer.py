@@ -1,6 +1,7 @@
 """
 core/trainer.py — Unsloth LoRA 训练封装（子进程执行）
 """
+import torch
 import json
 import math
 import re
@@ -30,6 +31,7 @@ def run_training(config: dict, run_id: str, base_dir: str):
     emit({"type": "start", "config": config})
 
     try:
+        import torch
         _do_training(config, base, emit)
     except Exception as e:
         import traceback
@@ -40,10 +42,11 @@ def run_training(config: dict, run_id: str, base_dir: str):
 def _do_training(config: dict, base: Path, emit):
     """实际训练逻辑；所有未捕获异常由 run_training 记录"""
     try:
-        from unsloth import FastLanguageModel
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from peft import LoraConfig, get_peft_model
         from trl import SFTTrainer, SFTConfig
         from datasets import Dataset
-        import torch
     except ImportError as e:
         emit({"type": "error", "message": f"Import error: {e}"})
         return
@@ -78,7 +81,7 @@ def _do_training(config: dict, base: Path, emit):
 
     # 计算 max_steps
     max_seq_length = config.get("max_seq_length", 4096)
-    batch_size     = config.get("per_device_train_batch_size", 2)
+    batch_size     = config.get("per_device_train_batch_size", 1)  # M系列默认批次大小1
     max_steps      = config.get("max_steps", -1)
     if max_steps <= 0:
         token_budget  = config.get("token_budget", 50_000_000)
@@ -107,13 +110,35 @@ def _do_training(config: dict, base: Path, emit):
 
     # 加载模型
     base_model = config.get("base_model", "Qwen/Qwen2.5-7B-Instruct")
-    emit({"type": "info", "message": f"Loading model: {base_model}"})
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name    = base_model,
-        max_seq_length= max_seq_length,
-        load_in_4bit  = config.get("load_in_4bit", True),
-        dtype         = None,
+    load_in_4bit = config.get("load_in_4bit", True)
+    emit({"type": "info", "message": f"Loading model: {base_model}, load_in_4bit={load_in_4bit}"})
+
+    model_kwargs = {
+        "device_map": "mps",
+        "torch_dtype": torch.float16,
+        "trust_remote_code": True,
+    }
+
+    if load_in_4bit:
+        try:
+            from transformers import BitsAndBytesConfig
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.float16
+            )
+            model_kwargs["quantization_config"] = bnb_config
+            emit({"type": "info", "message": "Enabled 4-bit quantization for MPS"})
+        except ImportError:
+            emit({"type": "warning", "message": "bitsandbytes not installed, falling back to full precision"})
+
+    model = AutoModelForCausalLM.from_pretrained(
+        base_model,
+        **model_kwargs
     )
+    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+
     emit({"type": "info", "message": "Model loaded OK, applying LoRA..."})
 
     if "qwen" in base_model.lower():
@@ -128,16 +153,20 @@ def _do_training(config: dict, base: Path, emit):
             "gate_proj", "up_proj", "down_proj",
         ]
 
-    model = FastLanguageModel.get_peft_model(
-        model,
+    # LoRA配置
+    lora_config = LoraConfig(
         r                          = config.get("lora_r", 16),
         lora_alpha                 = config.get("lora_alpha", 16),
         target_modules             = target_modules_cfg,
         lora_dropout               = 0,
         bias                       = "none",
-        use_gradient_checkpointing = "unsloth",
+        task_type                  = "CAUSAL_LM",
         random_state               = config.get("seed", 42),
     )
+
+    model = get_peft_model(model, lora_config)
+    model.enable_input_require_grads()
+    model.gradient_checkpointing_enable()  # 开启梯度检查点节省显存
     emit({"type": "info", "message": "LoRA applied, preparing trainer..."})
 
     output_name = _sanitize_name(config.get("output_name", "novel_model"))
@@ -200,7 +229,7 @@ def _do_training(config: dict, base: Path, emit):
         max_steps                  = max_steps,
         max_length                 = max_seq_length,
         per_device_train_batch_size= batch_size,
-        gradient_accumulation_steps= config.get("gradient_accumulation_steps", 4),
+        gradient_accumulation_steps= config.get("gradient_accumulation_steps", 8),  # M系列默认梯度累积8
         warmup_ratio               = config.get("warmup_ratio", 0.03),
         learning_rate              = config.get("learning_rate", 2e-4),
         logging_steps              = log_steps,
@@ -212,8 +241,8 @@ def _do_training(config: dict, base: Path, emit):
         metric_for_best_model      = "eval_loss" if val_ds is not None else None,
         greater_is_better          = False,
         seed                       = config.get("seed", 42),
-        fp16                       = not torch.cuda.is_bf16_supported(),
-        bf16                       = torch.cuda.is_bf16_supported(),
+        fp16                       = True,  # Torch 2.2.2 MPS更稳定支持FP16
+        bf16                       = False,
         report_to                  = "none",
         dataset_text_field         = fmt_field,
     )

@@ -1,6 +1,7 @@
 """
 core/exporter.py — 合并 LoRA + 转换 GGUF（使用 Unsloth 原生 save_pretrained_gguf）
 """
+import torch
 import json
 import sys
 import subprocess
@@ -31,40 +32,48 @@ def export_to_gguf(model_id: str, base_dir: str | None = None) -> dict:
     gguf_results = {}
 
     try:
-        from unsloth import FastLanguageModel
-        model, tokenizer = FastLanguageModel.from_pretrained(
-            model_name=str(adapter_dir),
-            max_seq_length=4096,
-            load_in_4bit=True,
+        from peft import PeftModel, PeftConfig
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        # 加载PEFT配置
+        peft_config = PeftConfig.from_pretrained(str(adapter_dir))
+        steps.append("✅ PEFT config loaded")
+
+        # 加载基础模型和LoRA权重
+        base_model = AutoModelForCausalLM.from_pretrained(
+            peft_config.base_model_name_or_path,
+            device_map="cpu",  # 导出用CPU更稳定，避免MPS兼容性问题
+            torch_dtype=torch.float16,
+            trust_remote_code=True
         )
-        FastLanguageModel.for_inference(model)
-        steps.append("✅ Model loaded")
+        model = PeftModel.from_pretrained(base_model, str(adapter_dir))
+        # 合并LoRA权重到基础模型
+        model = model.merge_and_unload()
+        steps.append("✅ LoRA weights merged")
+
+        # 加载分词器
+        tokenizer = AutoTokenizer.from_pretrained(peft_config.base_model_name_or_path, trust_remote_code=True)
+        steps.append("✅ Model and tokenizer loaded")
     except Exception as e:
         return {"success": False, "error": f"Model load failed: {e}", "steps": steps}
 
-    # [P1 Fix] 使用 Unsloth save_pretrained_gguf，支持多量化一次性导出
+    # 使用 transformers 内置 GGUF 导出功能
     quant_levels = ["q4_k_m", "q5_k_m", "q6_k"]
     for quant in quant_levels:
         out_path = gguf_dir / f"{model_id}_{quant.upper()}.gguf"
         try:
-            model.save_pretrained_gguf(
-                str(gguf_dir / f"{model_id}_{quant.upper()}"),
-                tokenizer,
+            # 导出GGUF格式
+            model.export_to_gguf(
+                save_path=str(out_path),
                 quantization_method=quant,
+                tokenizer=tokenizer
             )
-            # Unsloth 生成的文件名可能略有不同，找到实际文件
-            generated = list(gguf_dir.glob(f"*{quant.upper()}*.gguf"))
-            if generated:
-                actual_path = generated[0]
-                smoke_ok = _smoke_test(actual_path)
-                gguf_results[quant.upper()] = {
-                    "path": str(actual_path),
-                    "size_mb": round(actual_path.stat().st_size / 1024 / 1024, 1),
-                    "smoke_test": smoke_ok,
-                }
-                steps.append(f"{'✅' if smoke_ok else '⚠️'} {quant.upper()}: {actual_path.name} (smoke={'pass' if smoke_ok else 'fail'})")
-            else:
-                steps.append(f"⚠️ {quant.upper()}: file not found after save")
+            smoke_ok = _smoke_test(out_path)
+            gguf_results[quant.upper()] = {
+                "path": str(out_path),
+                "size_mb": round(out_path.stat().st_size / 1024 / 1024, 1),
+                "smoke_test": smoke_ok,
+            }
+            steps.append(f"{'✅' if smoke_ok else '⚠️'} {quant.upper()}: {out_path.name} (smoke={'pass' if smoke_ok else 'fail'})")
         except Exception as e:
             steps.append(f"❌ {quant.upper()} failed: {e}")
 
