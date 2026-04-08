@@ -22,7 +22,7 @@ _active_processes: dict[str, multiprocessing.Process] = {}
 
 class TrainingConfig(BaseModel):
     dataset_id: str
-    base_model: str = "Qwen/Qwen2.5-3B-Instruct"
+    base_model: str = "Qwen/Qwen3.5-4B"
     output_name: str
     load_in_4bit: bool = False  # 关闭量化，直接半精度更快
     lora_r: int = 8
@@ -35,8 +35,8 @@ class TrainingConfig(BaseModel):
     early_stopping_patience: int = 3
     val_split: float = 0.0
     per_device_train_batch_size: int = 2  # 小batch降低内存占用
-    learning_rate: float = 5e-4
-    max_seq_length: int = 256
+    learning_rate: float = 2e-5
+    max_seq_length: int = 1024
     gradient_accumulation_steps: int = 4  # 梯度累积保持有效batch_size不变
 
 
