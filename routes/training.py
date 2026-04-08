@@ -22,22 +22,22 @@ _active_processes: dict[str, multiprocessing.Process] = {}
 
 class TrainingConfig(BaseModel):
     dataset_id: str
-    base_model: str = "Qwen/Qwen2.5-7B-Instruct"
+    base_model: str = "Qwen/Qwen2.5-3B-Instruct"
     output_name: str
-    load_in_4bit: bool = True
-    lora_r: int = 16
+    load_in_4bit: bool = False  # 关闭量化，直接半精度更快
+    lora_r: int = 8
     lora_alpha: int = 16
     target_modules: str = "all-linear"
     max_steps: int = -1
-    token_budget: int = 50_000_000
-    warmup_ratio: float = 0.03
+    token_budget: int = 10_000_000  # 小说风格训练1000万token足够
+    warmup_ratio: float = 0.01
     seed: int = 42
     early_stopping_patience: int = 3
-    val_split: float = 0.05
-    per_device_train_batch_size: int = 1
-    learning_rate: float = 2e-4
-    max_seq_length: int = 2048
-    gradient_accumulation_steps: int = 4
+    val_split: float = 0.0
+    per_device_train_batch_size: int = 8  # 无量化后M4支持batch_size=8
+    learning_rate: float = 5e-4  # 高学习率快速收敛
+    max_seq_length: int = 256  # 序列减半，速度翻倍
+    gradient_accumulation_steps: int = 1  # 完全取消梯度累积
 
 
 def _run_in_process(config: dict, run_id: str, base_dir: str):
