@@ -36,7 +36,7 @@ class TrainingConfig(BaseModel):
     val_split: float = 0.0
     per_device_train_batch_size: int = 2  # 小batch降低内存占用
     learning_rate: float = 2e-5
-    max_seq_length: int = 1024
+    max_seq_length: int = 256
     gradient_accumulation_steps: int = 4  # 梯度累积保持有效batch_size不变
 
 

@@ -115,7 +115,7 @@ def _do_training(config: dict, base: Path, emit):
 
     model_kwargs = {
         "device_map": "mps",
-        "torch_dtype": torch.float16,  # MPS用float16速度提升一倍
+        "dtype": torch.float16,  # MPS用float16速度提升一倍
         "trust_remote_code": True,
     }
 
