@@ -1,19 +1,19 @@
 """
-core/exporter.py — 合并 LoRA + 转换 GGUF（使用 Unsloth 原生 save_pretrained_gguf）
+core/exporter.py — 合并 LoRA adapter + 导出 GGUF（基于 mlx-lm）
+
+流程：
+1. mlx_lm.fuse 合并 adapter 到基础模型 -> fused_model/
+2. mlx_lm.fuse --export-gguf 导出 fp16 GGUF
+3. 可选：llama-quantize 进行二次量化 (Q4_K_M, Q5_K_M 等)
 """
-import torch
 import json
-import sys
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 
 def export_to_gguf(model_id: str, base_dir: str | None = None) -> dict:
-    """
-    [P1 Fix] 改用 Unsloth 原生 save_pretrained_gguf，不依赖外部 llama.cpp 路径。
-    量化：q4_k_m / q5_k_m / q6_k（Unsloth 支持直接传字符串）
-    """
     if base_dir is None:
         base_dir = str(Path(__file__).resolve().parent.parent)
     base = Path(base_dir)
@@ -25,61 +25,101 @@ def export_to_gguf(model_id: str, base_dir: str | None = None) -> dict:
     info_path = adapter_dir / "model_info.json"
     model_info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
 
+    adapter_config_path = adapter_dir / "adapter_config.json"
+    if not adapter_config_path.exists():
+        return {"success": False, "error": "adapter_config.json not found — was this trained with MLX?"}
+
+    adapter_config = json.loads(adapter_config_path.read_text(encoding="utf-8"))
+    base_model = adapter_config.get("model") or model_info.get("base_model", "")
+    if not base_model:
+        return {"success": False, "error": "Cannot determine base model from adapter config"}
+
     gguf_dir = base / "data" / "models" / "gguf" / model_id
     gguf_dir.mkdir(parents=True, exist_ok=True)
+    fused_dir = base / "data" / "models" / "merged" / model_id
+    fused_dir.mkdir(parents=True, exist_ok=True)
 
     steps = []
     gguf_results = {}
 
+    # Step 1: Fuse adapter into base model
     try:
-        from peft import PeftModel, PeftConfig
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-        # 加载PEFT配置
-        peft_config = PeftConfig.from_pretrained(str(adapter_dir))
-        steps.append("✅ PEFT config loaded")
-
-        # 加载基础模型和LoRA权重
-        base_model = AutoModelForCausalLM.from_pretrained(
-            peft_config.base_model_name_or_path,
-            device_map="cpu",  # 导出用CPU更稳定，避免MPS兼容性问题
-            torch_dtype=torch.float16,
-            trust_remote_code=True
+        from mlx_lm import fuse as mlx_fuse
+        mlx_fuse(
+            model=base_model,
+            adapter_path=str(adapter_dir),
+            save_path=str(fused_dir),
+            de_quantize=True,
         )
-        model = PeftModel.from_pretrained(base_model, str(adapter_dir))
-        # 合并LoRA权重到基础模型
-        model = model.merge_and_unload()
-        steps.append("✅ LoRA weights merged")
-
-        # 加载分词器
-        tokenizer = AutoTokenizer.from_pretrained(peft_config.base_model_name_or_path, trust_remote_code=True)
-        steps.append("✅ Model and tokenizer loaded")
+        steps.append("✅ LoRA adapter fused into base model")
+    except TypeError:
+        # fallback: 有些版本 fuse 接口不同，用 CLI
+        result = subprocess.run(
+            [sys.executable, "-m", "mlx_lm.fuse",
+             "--model", base_model,
+             "--adapter-path", str(adapter_dir),
+             "--save-path", str(fused_dir),
+             "--de-quantize"],
+            capture_output=True, text=True, timeout=600,
+        )
+        if result.returncode != 0:
+            return {"success": False, "error": f"Fuse failed: {result.stderr}", "steps": steps}
+        steps.append("✅ LoRA adapter fused (CLI fallback)")
     except Exception as e:
-        return {"success": False, "error": f"Model load failed: {e}", "steps": steps}
+        return {"success": False, "error": f"Fuse failed: {e}", "steps": steps}
 
-    # 使用 transformers 内置 GGUF 导出功能
-    quant_levels = ["q4_k_m", "q5_k_m", "q6_k"]
-    for quant in quant_levels:
-        out_path = gguf_dir / f"{model_id}_{quant.upper()}.gguf"
-        try:
-            # 导出GGUF格式
-            model.export_to_gguf(
-                save_path=str(out_path),
-                quantization_method=quant,
-                tokenizer=tokenizer
-            )
-            smoke_ok = _smoke_test(out_path)
-            gguf_results[quant.upper()] = {
-                "path": str(out_path),
-                "size_mb": round(out_path.stat().st_size / 1024 / 1024, 1),
+    # Step 2: Export GGUF fp16 via mlx_lm.fuse --export-gguf
+    fp16_gguf = gguf_dir / f"{model_id}_F16.gguf"
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "mlx_lm.fuse",
+             "--model", str(fused_dir),
+             "--export-gguf",
+             "--gguf-path", str(fp16_gguf)],
+            capture_output=True, text=True, timeout=1200,
+        )
+        if result.returncode != 0:
+            steps.append(f"❌ GGUF F16 export failed: {result.stderr[:200]}")
+        elif fp16_gguf.exists():
+            smoke_ok = _smoke_test(fp16_gguf)
+            gguf_results["F16"] = {
+                "path": str(fp16_gguf),
+                "size_mb": round(fp16_gguf.stat().st_size / 1024 / 1024, 1),
                 "smoke_test": smoke_ok,
             }
-            steps.append(f"{'✅' if smoke_ok else '⚠️'} {quant.upper()}: {out_path.name} (smoke={'pass' if smoke_ok else 'fail'})")
-        except Exception as e:
-            steps.append(f"❌ {quant.upper()} failed: {e}")
+            steps.append(f"{'✅' if smoke_ok else '⚠️'} F16: {fp16_gguf.name}")
+        else:
+            steps.append("❌ GGUF F16: file not produced")
+    except Exception as e:
+        steps.append(f"❌ GGUF F16 export error: {e}")
 
-    # [P1 Fix] 任何量化都失败则返回失败
+    # Step 3: 二次量化（需要 llama-quantize 在 PATH 中）
+    if fp16_gguf.exists():
+        for quant in ["Q4_K_M", "Q5_K_M", "Q6_K"]:
+            out_path = gguf_dir / f"{model_id}_{quant}.gguf"
+            try:
+                result = subprocess.run(
+                    ["llama-quantize", str(fp16_gguf), str(out_path), quant],
+                    capture_output=True, text=True, timeout=600,
+                )
+                if result.returncode == 0 and out_path.exists():
+                    smoke_ok = _smoke_test(out_path)
+                    gguf_results[quant] = {
+                        "path": str(out_path),
+                        "size_mb": round(out_path.stat().st_size / 1024 / 1024, 1),
+                        "smoke_test": smoke_ok,
+                    }
+                    steps.append(f"{'✅' if smoke_ok else '⚠️'} {quant}: {out_path.name}")
+                else:
+                    steps.append(f"⚠️ {quant}: quantize returned error (llama-quantize may not be installed)")
+            except FileNotFoundError:
+                steps.append(f"⚠️ {quant}: llama-quantize not found in PATH, skipping")
+                break
+            except Exception as e:
+                steps.append(f"❌ {quant} failed: {e}")
+
     if not gguf_results:
-        return {"success": False, "error": "All quantization levels failed", "steps": steps}
+        return {"success": False, "error": "No GGUF files produced", "steps": steps}
 
     model_info["gguf"] = gguf_results
     model_info["exported_at"] = time.strftime("%Y-%m-%d %H:%M")
@@ -89,18 +129,16 @@ def export_to_gguf(model_id: str, base_dir: str | None = None) -> dict:
 
 
 def _smoke_test(gguf_path: Path) -> bool:
-    """用 llama-cli 验证输出非空（需要 llama.cpp 安装在 PATH）"""
+    """用 llama-cli 验证 GGUF 文件可用"""
     try:
         result = subprocess.run(
             ["llama-cli", "-m", str(gguf_path),
              "-p", "写一段修仙小说", "-n", "50", "--log-disable"],
             capture_output=True, text=True, timeout=60,
-            executable=sys.executable if sys.platform == "win32" else None,
         )
         output = result.stdout.strip()
         return result.returncode == 0 and len(output) > 10
     except FileNotFoundError:
-        # llama-cli 未安装，跳过 smoke test
         return True
     except Exception:
         return False

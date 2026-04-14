@@ -24,20 +24,20 @@ class TrainingConfig(BaseModel):
     dataset_id: str
     base_model: str = "Qwen/Qwen3.5-4B"
     output_name: str
-    load_in_4bit: bool = False  # 关闭量化，直接半精度更快
-    lora_r: int = 8
-    lora_alpha: int = 16
-    target_modules: str = "all-linear"
-    max_steps: int = -1
-    token_budget: int = 10_000_000  # 小说风格训练1000万token足够
-    warmup_ratio: float = 0.01
+    use_qlora: bool = False
+    lora_rank: int = 8
+    lora_scale: float = 20.0
+    num_layers: int = 16
+    iters: int = -1
+    token_budget: int = 10_000_000
+    warmup_ratio: float = 0.03
     seed: int = 42
-    early_stopping_patience: int = 3
     val_split: float = 0.0
-    per_device_train_batch_size: int = 2  # 小batch降低内存占用
-    learning_rate: float = 2e-5
-    max_seq_length: int = 256
-    gradient_accumulation_steps: int = 4  # 梯度累积保持有效batch_size不变
+    batch_size: int = 4
+    learning_rate: float = 1e-5
+    max_seq_length: int = 2048
+    grad_accumulation_steps: int = 1
+    grad_checkpoint: bool = False
 
 
 def _run_in_process(config: dict, run_id: str, base_dir: str):
@@ -52,6 +52,7 @@ def start_training(config: TrainingConfig):
     run_dir.mkdir(parents=True, exist_ok=True)
 
     config_dict = config.model_dump()
+    config_dict["_run_id"] = run_id
     (run_dir / "config.json").write_text(
         json.dumps(config_dict, ensure_ascii=False, indent=2), encoding="utf-8"
     )

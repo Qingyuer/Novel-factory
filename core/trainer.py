@@ -1,16 +1,15 @@
 """
-core/trainer.py — Unsloth LoRA 训练封装（子进程执行）
+core/trainer.py — MLX LoRA 训练封装（子进程执行）
 """
-import torch
 import json
 import math
 import re
+import shutil
 import time
 from pathlib import Path
 
 
 def _sanitize_name(name: str) -> str:
-    """[P1 Fix] 防止路径穿越和 Windows 非法字符"""
     safe = re.sub(r"[^\w\u4e00-\u9fff\-]", "_", name.strip())
     if not safe:
         raise ValueError("Invalid output_name")
@@ -31,7 +30,6 @@ def run_training(config: dict, run_id: str, base_dir: str):
     emit({"type": "start", "config": config})
 
     try:
-        import torch
         _do_training(config, base, emit)
     except Exception as e:
         import traceback
@@ -40,28 +38,30 @@ def run_training(config: dict, run_id: str, base_dir: str):
 
 
 def _do_training(config: dict, base: Path, emit):
-    """实际训练逻辑；所有未捕获异常由 run_training 记录"""
+    """实际训练逻辑（MLX LoRA）；所有未捕获异常由 run_training 记录"""
     try:
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-        from peft import LoraConfig, get_peft_model
-        from trl import SFTTrainer, SFTConfig
-        from datasets import Dataset
+        import types
+        import mlx.core as mx
+        import mlx.optimizers as optim
+        from mlx_lm import load
+        from mlx_lm.tuner.trainer import TrainingArgs, TrainingCallback, train
+        from mlx_lm.tuner.datasets import CacheDataset, load_dataset
+        from mlx_lm.tuner.utils import linear_to_lora_layers
     except ImportError as e:
-        emit({"type": "error", "message": f"Import error: {e}"})
+        emit({"type": "error", "message": f"Import error: {e}. 请安装: pip install 'mlx-lm[train]'"})
         return
 
     dataset_id = config["dataset_id"]
     dataset_path = base / "data" / "datasets" / f"{dataset_id}.jsonl"
-    meta_path    = base / "data" / "datasets" / f"{dataset_id}_meta.json"
+    meta_path = base / "data" / "datasets" / f"{dataset_id}_meta.json"
 
     if not dataset_path.exists():
         emit({"type": "error", "message": f"Dataset not found: {dataset_id}"})
         return
 
-    meta          = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-    excluded_ids  = set(meta.get("excluded_ids", []))
-    fmt           = meta.get("format", "chat")
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    excluded_ids = set(meta.get("excluded_ids", []))
+    fmt = meta.get("format", "chat")
 
     raw_samples = []
     for line in dataset_path.read_text(encoding="utf-8").splitlines():
@@ -79,206 +79,248 @@ def _do_training(config: dict, base: Path, emit):
         emit({"type": "error", "message": "No training samples after exclusion"})
         return
 
-    # 计算 max_steps
-    max_seq_length = config.get("max_seq_length", 4096)
-    batch_size     = config.get("per_device_train_batch_size", 1)  # M系列默认批次大小1
-    max_steps      = config.get("max_steps", -1)
-    if max_steps <= 0:
-        token_budget  = config.get("token_budget", 50_000_000)
-        total_tokens  = sum(min(s.get("token_count", max_seq_length), max_seq_length) for s in raw_samples)
-        epochs        = math.ceil(token_budget / max(total_tokens, 1))
-        max_steps     = math.ceil(len(raw_samples) / batch_size) * max(1, epochs)
-        emit({"type": "info", "message": f"Auto max_steps={max_steps}"})
+    # --- 准备 mlx-lm 训练数据目录 ---
+    tmp_data_dir = base / "data" / "runs" / config.get("_run_id", "tmp") / "mlx_data"
+    tmp_data_dir.mkdir(parents=True, exist_ok=True)
 
-    # 准备 HF Dataset
-    if fmt == "chat":
-        hf_dataset = Dataset.from_list([{"messages": s["messages"]} for s in raw_samples])
-    elif fmt == "completion":
-        hf_dataset = Dataset.from_list([{"text": s["prompt"] + s["completion"]} for s in raw_samples])
-    else:
-        hf_dataset = Dataset.from_list([{"text": s["text"]} for s in raw_samples])
+    # 构建干净的 jsonl 样本（去除元数据字段，只保留 mlx-lm 需要的）
+    cleaned = []
+    for s in raw_samples:
+        if fmt == "chat":
+            cleaned.append({"messages": s["messages"]})
+        elif fmt == "completion":
+            cleaned.append({"prompt": s["prompt"], "completion": s["completion"]})
+        else:
+            cleaned.append({"text": s["text"]})
 
     val_split = config.get("val_split", 0.05)
-    if len(raw_samples) >= 10 and 0 < val_split < 1:
-        split = hf_dataset.train_test_split(test_size=val_split, seed=config.get("seed", 42))
-        train_ds, val_ds = split["train"], split["test"]
+    if len(cleaned) >= 10 and 0 < val_split < 1:
+        import random
+        random.seed(config.get("seed", 42))
+        shuffled = cleaned[:]
+        random.shuffle(shuffled)
+        n_val = max(1, int(len(shuffled) * val_split))
+        val_data = shuffled[:n_val]
+        train_data = shuffled[n_val:]
     else:
-        train_ds, val_ds = hf_dataset, None
-        emit({"type": "info", "message": "Dataset too small for val split, skipping eval"})
+        train_data = cleaned
+        # 兼容部分 mlx-lm 版本：训练时必须提供非空 valid.jsonl
+        n_val = max(1, min(100, len(cleaned) // 100))
+        val_data = cleaned[:n_val]
+        emit({"type": "info", "message": f"Dataset too small for val split, using minimal val set: {len(val_data)}"})
 
-    emit({"type": "info", "message": f"Train={len(train_ds)}, Val={len(val_ds) if val_ds else 0}"})
-
-    # 加载模型
-    base_model = config.get("base_model", "Qwen/Qwen2.5-3B-Instruct")
-    load_in_4bit = config.get("load_in_4bit", True)
-    emit({"type": "info", "message": f"Loading model: {base_model}, load_in_4bit={load_in_4bit}"})
-
-    model_kwargs = {
-        "device_map": "mps",
-        "dtype": torch.float16,  # MPS用float16速度提升一倍
-        "trust_remote_code": True,
-    }
-
-    if load_in_4bit:
-        try:
-            from transformers import BitsAndBytesConfig
-            bnb_config = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_use_double_quant=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=torch.float16
-            )
-            model_kwargs["quantization_config"] = bnb_config
-            emit({"type": "info", "message": "Enabled 4-bit quantization for MPS"})
-        except ImportError:
-            emit({"type": "warning", "message": "bitsandbytes not installed, falling back to full precision"})
-
-    model = AutoModelForCausalLM.from_pretrained(
-        base_model,
-        **model_kwargs
+    # 写入 train.jsonl / valid.jsonl
+    train_jsonl = tmp_data_dir / "train.jsonl"
+    train_jsonl.write_text(
+        "\n".join(json.dumps(s, ensure_ascii=False) for s in train_data),
+        encoding="utf-8",
     )
-    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+    if val_data:
+        valid_jsonl = tmp_data_dir / "valid.jsonl"
+        valid_jsonl.write_text(
+            "\n".join(json.dumps(s, ensure_ascii=False) for s in val_data),
+            encoding="utf-8",
+        )
+
+    emit({"type": "info", "message": f"Train={len(train_data)}, Val={len(val_data)}"})
+
+    # --- 计算迭代数 ---
+    max_seq_length = config.get("max_seq_length", 2048)
+    batch_size = config.get("batch_size", 4)
+    iters = config.get("iters", -1)
+    if iters <= 0:
+        token_budget = config.get("token_budget", 10_000_000)
+        total_tokens = sum(min(s.get("token_count", max_seq_length), max_seq_length) for s in raw_samples)
+        epochs = math.ceil(token_budget / max(total_tokens, 1))
+        iters = math.ceil(len(train_data) / batch_size) * max(1, epochs)
+        emit({"type": "info", "message": f"Auto iters={iters}"})
+
+    # --- 加载模型 ---
+    model_name = config.get("base_model", "Qwen/Qwen2.5-3B-Instruct")
+    use_qlora = config.get("use_qlora", False)
+    emit({"type": "info", "message": f"Loading model: {model_name}, QLoRA={use_qlora}"})
+
+    if use_qlora:
+        # QLoRA: 先量化模型到本地，再加载量化版本
+        quantized_dir = base / "data" / "models" / "quantized" / _sanitize_name(model_name.replace("/", "_"))
+        if not quantized_dir.exists():
+            emit({"type": "info", "message": "Quantizing model for QLoRA (first time only)..."})
+            from mlx_lm import convert
+            convert(model_name, quantize=True, q_bits=4, mlx_path=str(quantized_dir))
+            emit({"type": "info", "message": "Quantization complete"})
+        model, tokenizer = load(str(quantized_dir), tokenizer_config={"trust_remote_code": True})
+    else:
+        model, tokenizer = load(model_name, tokenizer_config={"trust_remote_code": True})
 
     emit({"type": "info", "message": "Model loaded OK, applying LoRA..."})
 
-    if "qwen" in base_model.lower():
-        tokenizer.eos_token = "<|im_end|>"
-        tokenizer.pad_token = tokenizer.eos_token
+    # --- LoRA 配置 ---
+    num_layers = config.get("num_layers", 16)
+    lora_rank = config.get("lora_rank", 8)
+    lora_alpha = config.get("lora_alpha", config.get("lora_scale", 16.0))
+    lora_config = {
+        "rank": lora_rank,
+        "alpha": lora_alpha,
+        "scale": lora_alpha,  # 兼容部分 mlx-lm 版本使用 scale 命名
+        "dropout": 0.0,
+    }
 
-    # "all-linear" 字符串会被新版 peft 逐字符拆分，改成显式列表
-    target_modules_cfg = config.get("target_modules", "all-linear")
-    if target_modules_cfg == "all-linear" or not isinstance(target_modules_cfg, list):
-        target_modules_cfg = [
-            "q_proj", "k_proj", "v_proj", "o_proj",
-            "gate_proj", "up_proj", "down_proj",
-        ]
+    model.freeze()
+    linear_to_lora_layers(model, num_layers, lora_config)
 
-    # LoRA配置
-    lora_config = LoraConfig(
-        r                          = config.get("lora_r", 16),
-        lora_alpha                 = config.get("lora_alpha", 16),
-        target_modules             = target_modules_cfg,
-        lora_dropout               = 0,
-        bias                       = "none",
-        task_type                  = "CAUSAL_LM",
+    # 统计可训练参数
+    from mlx.utils import tree_flatten
+    total_p = sum(v.size for _, v in tree_flatten(model.parameters())) / 1e6
+    trainable_p = sum(v.size for _, v in tree_flatten(model.trainable_parameters())) / 1e6
+    emit({"type": "info", "message": f"Trainable: {trainable_p:.3f}M / {total_p:.3f}M ({trainable_p/total_p*100:.2f}%)"})
+
+    # --- 准备训练数据集（使用 mlx-lm 的数据加载） ---
+    data_args = types.SimpleNamespace(
+        data=str(tmp_data_dir),
+        train=True,
+        test=False,
+        hf_dataset=None,
+        mask_prompt=False,
     )
+    train_set, val_set, _ = load_dataset(data_args, tokenizer)
 
-    model = get_peft_model(model, lora_config)
-    model.enable_input_require_grads()
-    # MPS编译加速，提速20-30%
-    import torch
-    model = torch.compile(model, backend="aot_eager")
     emit({"type": "info", "message": "LoRA applied, preparing trainer..."})
 
+    # --- 输出目录 ---
     output_name = _sanitize_name(config.get("output_name", "novel_model"))
-    output_dir  = base / "data" / "models" / "adapter" / output_name
-    output_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_dir    = output_dir / "checkpoints"
-    save_steps    = min(100, max(10, max_steps // 20))
-    log_steps     = min(10, max(5, max_steps // 200))   # 比 save 更频繁，让 UI 快速看到进度
+    adapter_dir = base / "data" / "models" / "adapter" / output_name
+    adapter_dir.mkdir(parents=True, exist_ok=True)
+    adapter_file = str(adapter_dir / "adapters.safetensors")
 
-    from transformers import TrainerCallback
+    steps_per_report = min(10, max(1, iters // 100))
+    steps_per_eval = min(100, max(10, iters // 10)) if val_data else 0
+    save_every = min(200, max(50, iters // 5))
+
+    # --- 进度回调 ---
     start_ts = time.time()
 
-    # chat 格式需要 formatting_func 把 messages 列表转成文本
-    if fmt == "chat":
-        def formatting_func(examples):
-            msgs_field = examples.get("messages", [])
-            # 检测是单样本还是批量：单样本时 msgs_field 是 [dict, dict, ...]
-            #                       批量时是 [[dict,...], [dict,...], ...]
-            if msgs_field and isinstance(msgs_field[0], dict):
-                conversations = [msgs_field]          # 包成列表统一处理
-            else:
-                conversations = msgs_field
+    class EventCallback(TrainingCallback):
+        def on_train_loss_report(self, info):
+            step = info.get("iteration", 0)
+            elapsed = time.time() - start_ts
+            eta = int((iters - step) * elapsed / max(step, 1))
+            emit({
+                "type": "progress",
+                "step": step,
+                "total_steps": iters,
+                "loss": round(info.get("train_loss", 0), 4),
+                "val_loss": 0,
+                "progress": round(step / iters * 100, 1),
+                "eta_seconds": eta,
+                "tokens_per_sec": round(info.get("tokens_per_second", 0), 1),
+                "peak_mem_gb": round(info.get("peak_memory", 0), 2),
+            })
 
-            texts = []
-            for msgs in conversations:
-                try:
-                    text = tokenizer.apply_chat_template(
-                        msgs, tokenize=False, add_generation_prompt=False
-                    )
-                except Exception:
-                    text = "\n".join(
-                        f"{m.get('role','')}: {m.get('content','')}"
-                        for m in msgs if isinstance(m, dict)
-                    )
-                texts.append(text)
-            # unsloth 要求始终返回 list，即使单样本也要包成 list
-            return texts
-        fmt_field = None
+        def on_val_loss_report(self, info):
+            step = info.get("iteration", 0)
+            elapsed = time.time() - start_ts
+            eta = int((iters - step) * elapsed / max(step, 1))
+            emit({
+                "type": "progress",
+                "step": step,
+                "total_steps": iters,
+                "loss": 0,
+                "val_loss": round(info.get("val_loss", 0), 4),
+                "progress": round(step / iters * 100, 1),
+                "eta_seconds": eta,
+            })
+
+    # --- 训练参数 ---
+    grad_accumulation = config.get("grad_accumulation_steps", 1)
+    base_training_args = dict(
+        batch_size=batch_size,
+        iters=iters,
+        val_batches=25 if val_data else -1,
+        steps_per_report=steps_per_report,
+        steps_per_eval=steps_per_eval if val_data else 0,
+        steps_per_save=save_every,
+        adapter_file=adapter_file,
+        max_seq_length=max_seq_length,
+        grad_checkpoint=config.get("grad_checkpoint", False),
+    )
+    try:
+        training_args = TrainingArgs(
+            **base_training_args,
+            grad_accumulation_steps=grad_accumulation,
+        )
+    except TypeError:
+        # 兼容旧版 mlx-lm：TrainingArgs 不支持 grad_accumulation_steps
+        emit({"type": "warning", "message": "Current mlx-lm does not support grad_accumulation_steps, fallback to 1"})
+        training_args = TrainingArgs(**base_training_args)
+
+    learning_rate = config.get("learning_rate", 1e-5)
+
+    # 支持 warmup + cosine 学习率调度
+    warmup_steps = int(iters * config.get("warmup_ratio", 0.03))
+    if warmup_steps > 0:
+        warmup_schedule = optim.schedulers.linear_schedule(
+            init=1e-7, end=learning_rate, steps=warmup_steps
+        )
+        cosine_schedule = optim.schedulers.cosine_decay(
+            init=learning_rate, decay_steps=iters - warmup_steps
+        )
+        lr_schedule = optim.schedulers.join_schedules(
+            [warmup_schedule, cosine_schedule], [warmup_steps + 1]
+        )
+        optimizer = optim.Adam(learning_rate=lr_schedule)
     else:
-        formatting_func = None
-        fmt_field = "text"
+        optimizer = optim.Adam(learning_rate=learning_rate)
 
-    class EventCallback(TrainerCallback):
-        def on_log(self, args, state, control, logs=None, **kwargs):
-            if logs and state.global_step > 0:
-                elapsed = time.time() - start_ts
-                eta     = int((max_steps - state.global_step) * elapsed / max(state.global_step, 1))
-                emit({
-                    "type"       : "progress",
-                    "step"       : state.global_step,
-                    "total_steps": max_steps,
-                    "loss"       : round(logs.get("loss", 0), 4),
-                    "val_loss"   : round(logs.get("eval_loss", 0), 4),
-                    "progress"   : round(state.global_step / max_steps * 100, 1),
-                    "eta_seconds": eta,
-                })
-
-    training_args = SFTConfig(
-        output_dir                 = str(ckpt_dir),
-        max_steps                  = max_steps,
-        max_length                 = max_seq_length,
-        per_device_train_batch_size= batch_size,
-        gradient_accumulation_steps= config.get("gradient_accumulation_steps", 4),
-        warmup_ratio               = config.get("warmup_ratio", 0.03),
-        learning_rate              = config.get("learning_rate", 3e-4),
-        optim                      = "adamw_torch",  # 兼容MPS的优化器
-        logging_steps              = log_steps,
-        save_strategy              = "steps",
-        save_steps                 = save_steps * 10,  # 大幅减少 checkpoint 保存频率，只在训练快结束时保存
-        eval_strategy              = "steps" if val_ds is not None else "no",
-        eval_steps                 = save_steps if val_ds is not None else None,
-        load_best_model_at_end     = val_ds is not None,
-        metric_for_best_model      = "eval_loss" if val_ds is not None else None,
-        greater_is_better          = False,
-        seed                       = config.get("seed", 42),
-        fp16                       = True,
-        bf16                       = False,
-        report_to                  = "none",
-        dataset_text_field         = fmt_field,
-    )
-
-    trainer = SFTTrainer(
-        model            = model,
-        args             = training_args,
-        train_dataset    = train_ds,
-        eval_dataset     = val_ds,
-        processing_class = tokenizer,
-        formatting_func  = formatting_func,
-        callbacks        = [EventCallback()],
-    )
-
-    resume_path = ckpt_dir if any(ckpt_dir.glob("checkpoint-*")) else None
-    if resume_path:
-        emit({"type": "info", "message": f"Resuming from checkpoint: {ckpt_dir}"})
-    emit({"type": "info", "message": "Starting trainer.train()..."})
-    trainer.train(resume_from_checkpoint=str(resume_path) if resume_path else None)
-
-    model.save_pretrained(str(output_dir))
-    tokenizer.save_pretrained(str(output_dir))
-
-    elapsed    = int(time.time() - start_ts)
-    model_info = {
-        "name"            : output_name,
-        "base_model"      : base_model,
-        "style"           : meta.get("style_label", ""),
-        "dataset"         : dataset_id,
-        "steps"           : max_steps,
-        "elapsed_seconds" : elapsed,
-        "created_at"      : time.strftime("%Y-%m-%d %H:%M"),
+    # 保存 adapter 配置（供后续 fuse 和加载使用）
+    adapter_config = {
+        "model": model_name,
+        "num_layers": num_layers,
+        "lora_parameters": lora_config,
+        "fine_tune_type": "lora",
     }
-    (output_dir / "model_info.json").write_text(
+    (adapter_dir / "adapter_config.json").write_text(
+        json.dumps(adapter_config, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    # --- 开始训练 ---
+    resume_file = adapter_file if Path(adapter_file).exists() and Path(adapter_file).stat().st_size > 0 else None
+    if resume_file:
+        emit({"type": "info", "message": f"Resuming from adapter: {resume_file}"})
+        model.load_weights(resume_file, strict=False)
+
+    emit({"type": "info", "message": "Starting MLX LoRA training..."})
+
+    model.train()
+    train(
+        model=model,
+        optimizer=optimizer,
+        train_dataset=CacheDataset(train_set),
+        val_dataset=CacheDataset(val_set) if val_data else None,
+        args=training_args,
+        training_callback=EventCallback(),
+    )
+
+    # --- 训练完成，保存元信息 ---
+    elapsed = int(time.time() - start_ts)
+    model_info = {
+        "name": output_name,
+        "base_model": model_name,
+        "style": meta.get("style_label", ""),
+        "dataset": dataset_id,
+        "iters": iters,
+        "lora_rank": lora_rank,
+        "num_layers": num_layers,
+        "elapsed_seconds": elapsed,
+        "created_at": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    (adapter_dir / "model_info.json").write_text(
         json.dumps(model_info, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    emit({"type": "done", "message": f"Training complete in {elapsed}s", "model_path": str(output_dir)})
+
+    # 清理临时训练数据
+    try:
+        shutil.rmtree(tmp_data_dir, ignore_errors=True)
+    except Exception:
+        pass
+
+    emit({"type": "done", "message": f"Training complete in {elapsed}s", "model_path": str(adapter_dir)})

@@ -395,7 +395,7 @@
     <!-- PAGE: TRAINING -->
     <section id="page-training" class="page">
       <h1 class="title">模型炼制</h1>
-      <p class="desc">基于已有数据集微调模型，支持实时监控损失曲线。</p>
+      <p class="desc">基于 MLX LoRA 在 Apple Silicon 上高效微调模型，支持实时监控损失曲线。</p>
       
       <div class="split-layout" style="height: auto;">
         <div class="split-left card" style="width: 300px; overflow:visible">
@@ -404,12 +404,13 @@
             <select class="form-control" id="trDataset"></select>
           </div>
           <div class="form-group">
-            <label class="form-label">基础模型</label>
+            <label class="form-label">基础模型 (MLX)</label>
             <select class="form-control" id="trBaseModel">
-              <option value="Qwen2.5-3B-Instruct">Qwen2.5-3B-Instruct (M芯片友好)</option>
-              <option value="Qwen3.5-4B" selected>Qwen3.5-4B (默认推荐)</option>
-              <option value="Qwen2.5-7B-Instruct">Qwen2.5-7B-Instruct</option>
-              <option value="Qwen2.5-14B-Instruct">Qwen2.5-14B-Instruct</option>
+              <option value="Qwen/Qwen2.5-3B-Instruct" selected>Qwen2.5-3B-Instruct (推荐)</option>
+              <option value="Qwen/Qwen3.5-4B">Qwen3.5-4B</option>
+              <option value="Qwen/Qwen2.5-7B-Instruct">Qwen2.5-7B-Instruct</option>
+              <option value="Qwen/Qwen2.5-14B-Instruct">Qwen2.5-14B-Instruct</option>
+              <option value="mlx-community/Llama-3.2-3B-Instruct-4bit">Llama-3.2-3B-4bit</option>
             </select>
           </div>
           <div class="form-group">
@@ -425,12 +426,29 @@
             </select>
           </div>
           <div class="form-group">
-             <label class="form-label">Token Budget</label>
+            <label class="form-label">LoRA 层数</label>
+            <select class="form-control" id="trNumLayers">
+              <option value="4">4 (省内存)</option>
+              <option value="8">8</option>
+              <option value="16" selected>16 (推荐)</option>
+              <option value="32">32</option>
+            </select>
+          </div>
+          <div class="form-group">
+             <label class="form-label">训练迭代数 (-1=自动)</label>
+             <input type="number" class="form-control" id="trIters" value="-1">
+          </div>
+          <div class="form-group">
+             <label class="form-label">Token Budget (自动迭代时)</label>
              <input type="number" class="form-control" id="trTokens" value="10000000">
           </div>
           <div class="form-group" style="display:flex; align-items:center; gap:8px">
-             <input type="checkbox" id="tr4bit">
-             <label class="form-label" style="margin:0">4-bit 量化</label>
+             <input type="checkbox" id="trQlora">
+             <label class="form-label" style="margin:0">QLoRA (量化训练)</label>
+          </div>
+          <div class="form-group" style="display:flex; align-items:center; gap:8px">
+             <input type="checkbox" id="trGradCkpt">
+             <label class="form-label" style="margin:0">梯度检查点 (省内存)</label>
           </div>
           <button class="btn btn-primary" id="btnTrainStart" style="width:100%; margin-top:16px">开始训练</button>
           <button class="btn btn-danger" id="btnTrainStop" style="width:100%; margin-top:16px; display:none">停止训练</button>
@@ -442,6 +460,8 @@
             <div class="stat-box"><div class="label">进度</div><div class="val" id="stProgress">0%</div></div>
             <div class="stat-box"><div class="label">当前 Loss</div><div class="val" id="stLoss">-</div></div>
             <div class="stat-box"><div class="label">ETA</div><div class="val" id="stEta">-</div></div>
+            <div class="stat-box"><div class="label">Tokens/s</div><div class="val" id="stTokensSec">-</div></div>
+            <div class="stat-box"><div class="label">峰值内存</div><div class="val" id="stPeakMem">-</div></div>
           </div>
           <div class="progress-track"><div class="progress-bar" id="pbTrain"></div></div>
           <div class="chart-box">
@@ -819,13 +839,14 @@
     $('#btnTrainStart').onclick = async () => {
       const payload = {
         dataset_id: $('#trDataset').value,
-        base_model: 'Qwen/' + $('#trBaseModel').value,
+        base_model: $('#trBaseModel').value,
         output_name: $('#trOutputName').value || 'novel-lora-model',
-        lora_r: parseInt($('#trRank').value),
-        lora_alpha: parseInt($('#trRank').value),
+        lora_rank: parseInt($('#trRank').value),
+        num_layers: parseInt($('#trNumLayers').value),
+        iters: parseInt($('#trIters').value),
         token_budget: parseInt($('#trTokens').value),
-        warmup_ratio: 0.03,
-        load_in_4bit: $('#tr4bit').checked
+        use_qlora: $('#trQlora').checked,
+        grad_checkpoint: $('#trGradCkpt').checked
       };
 
       try {
@@ -899,13 +920,17 @@
            $('#stProgress').textContent = `${pct}% (${curStep}/${tot})`;
            $('#pbTrain').style.width = `${pct}%`;
            $('#stStatus').textContent = 'Running';
-           $('#stLoss').textContent = data.loss ? data.loss.toFixed(4) : '-';
+           if(data.loss) $('#stLoss').textContent = data.loss.toFixed(4);
+           if(data.val_loss) $('#stLoss').textContent = `${(data.loss||0).toFixed(4)} / val ${data.val_loss.toFixed(4)}`;
 
            if(data.eta_seconds) {
              const h = Math.floor(data.eta_seconds/3600);
              const m = Math.floor((data.eta_seconds%3600)/60);
              $('#stEta').textContent = `约 ${h}h ${m}m`;
            }
+
+           if(data.tokens_per_sec) $('#stTokensSec').textContent = data.tokens_per_sec.toFixed(0);
+           if(data.peak_mem_gb) $('#stPeakMem').textContent = data.peak_mem_gb.toFixed(1) + ' GB';
 
            chartData.labels.push(curStep);
            chartData.train.push(data.loss || 0);

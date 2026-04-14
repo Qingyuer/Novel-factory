@@ -10,8 +10,9 @@ aiofiles
 lxml
 opencc-python-reimplemented
 
-# Training dependencies — install separately with matching CUDA version:
-# See: https://github.com/unslothai/unsloth?tab=readme-ov-file#-installation-instructions
-# pip install torch --index-url https://download.pytorch.org/whl/cu121
-# pip install unsloth
-# pip install trl peft transformers bitsandbytes accelerate
+# MLX training dependencies (Apple Silicon only):
+# pip install "mlx-lm[train]"
+# This installs mlx, mlx-lm, and all training dependencies (sentencepiece, protobuf, etc.)
+#
+# For GGUF quantization beyond fp16, install llama.cpp:
+# brew install llama.cpp
