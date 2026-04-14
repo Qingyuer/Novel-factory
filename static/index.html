@@ -439,6 +439,30 @@
              <input type="number" class="form-control" id="trIters" value="-1">
           </div>
           <div class="form-group">
+             <label class="form-label">最大序列长度 (max_seq_length)</label>
+             <input type="number" class="form-control" id="trMaxSeqLen" value="1024" min="128" step="128">
+          </div>
+          <div class="form-group">
+             <label class="form-label">Batch Size</label>
+             <input type="number" class="form-control" id="trBatchSize" value="2" min="1">
+          </div>
+          <div class="form-group">
+             <label class="form-label">梯度累积步数</label>
+             <input type="number" class="form-control" id="trGradAccum" value="1" min="1">
+          </div>
+          <div class="form-group">
+             <label class="form-label">学习率 (learning_rate)</label>
+             <input type="number" class="form-control" id="trLr" value="0.00001" step="0.000001" min="0.000001">
+          </div>
+          <div class="form-group">
+             <label class="form-label">Warmup Ratio</label>
+             <input type="number" class="form-control" id="trWarmup" value="0.03" step="0.01" min="0" max="0.5">
+          </div>
+          <div class="form-group">
+             <label class="form-label">验证集比例 (val_split)</label>
+             <input type="number" class="form-control" id="trValSplit" value="0.05" step="0.01" min="0" max="0.5">
+          </div>
+          <div class="form-group">
              <label class="form-label">Token Budget (自动迭代时)</label>
              <input type="number" class="form-control" id="trTokens" value="10000000">
           </div>
@@ -449,6 +473,10 @@
           <div class="form-group" style="display:flex; align-items:center; gap:8px">
              <input type="checkbox" id="trGradCkpt">
              <label class="form-label" style="margin:0">梯度检查点 (省内存)</label>
+          </div>
+          <div class="form-group" style="display:flex; gap:8px">
+             <button class="btn btn-secondary" type="button" id="btnPresetSpeed" style="flex:1">速度优先</button>
+             <button class="btn btn-secondary" type="button" id="btnPresetQuality" style="flex:1">质量优先</button>
           </div>
           <button class="btn btn-primary" id="btnTrainStart" style="width:100%; margin-top:16px">开始训练</button>
           <button class="btn btn-danger" id="btnTrainStop" style="width:100%; margin-top:16px; display:none">停止训练</button>
@@ -836,6 +864,37 @@
       } catch{}
     }
 
+    function applyTrainingPreset(mode) {
+      if (mode === 'speed') {
+        $('#trMaxSeqLen').value = 1024;
+        $('#trBatchSize').value = 2;
+        $('#trGradAccum').value = 1;
+        $('#trLr').value = 0.00002;
+        $('#trWarmup').value = 0.02;
+        $('#trValSplit').value = 0.02;
+        $('#trNumLayers').value = 8;
+        $('#trIters').value = 800;
+        $('#trQlora').checked = true;
+        $('#trGradCkpt').checked = false;
+        showToast('已应用: 速度优先预设', 'success');
+      } else if (mode === 'quality') {
+        $('#trMaxSeqLen').value = 2048;
+        $('#trBatchSize').value = 1;
+        $('#trGradAccum').value = 4;
+        $('#trLr').value = 0.00001;
+        $('#trWarmup').value = 0.03;
+        $('#trValSplit').value = 0.05;
+        $('#trNumLayers').value = 16;
+        $('#trIters').value = -1;
+        $('#trQlora').checked = true;
+        $('#trGradCkpt').checked = true;
+        showToast('已应用: 质量优先预设', 'success');
+      }
+    }
+
+    $('#btnPresetSpeed').onclick = () => applyTrainingPreset('speed');
+    $('#btnPresetQuality').onclick = () => applyTrainingPreset('quality');
+
     $('#btnTrainStart').onclick = async () => {
       const payload = {
         dataset_id: $('#trDataset').value,
@@ -844,6 +903,12 @@
         lora_rank: parseInt($('#trRank').value),
         num_layers: parseInt($('#trNumLayers').value),
         iters: parseInt($('#trIters').value),
+        max_seq_length: parseInt($('#trMaxSeqLen').value),
+        batch_size: parseInt($('#trBatchSize').value),
+        grad_accumulation_steps: parseInt($('#trGradAccum').value),
+        learning_rate: parseFloat($('#trLr').value),
+        warmup_ratio: parseFloat($('#trWarmup').value),
+        val_split: parseFloat($('#trValSplit').value),
         token_budget: parseInt($('#trTokens').value),
         use_qlora: $('#trQlora').checked,
         grad_checkpoint: $('#trGradCkpt').checked
