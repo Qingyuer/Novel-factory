@@ -64,18 +64,26 @@ def test_model(model_id: str, req: TestRequest):
     adapter_dir = ADAPTER_DIR / model_id
     if not adapter_dir.exists():
         raise HTTPException(404, "Model not found")
+
+    info_path = adapter_dir / "model_info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+    backend = info.get("backend", "mlx")
+
+    if backend == "torch":
+        return _test_torch_model(model_id, req, adapter_dir, info)
+    else:
+        return _test_mlx_model(model_id, req, adapter_dir, info)
+
+
+def _test_mlx_model(model_id: str, req: TestRequest, adapter_dir: Path, info: dict):
     try:
         from mlx_lm import load, generate
 
-        info_path = adapter_dir / "model_info.json"
-        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
         base_model = info.get("base_model", "")
-
         if not base_model:
             config_path = adapter_dir / "adapter_config.json"
             if config_path.exists():
                 base_model = json.loads(config_path.read_text(encoding="utf-8")).get("model", "")
-
         if not base_model:
             raise HTTPException(400, "Cannot determine base model for this adapter")
 
@@ -90,18 +98,44 @@ def test_model(model_id: str, req: TestRequest):
                 {"role": "system", "content": "你是一个写小说的专业作家"},
                 {"role": "user", "content": req.prompt},
             ]
-            prompt_text = tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
+            prompt_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         else:
             prompt_text = req.prompt
 
-        generated = generate(
-            model, tokenizer,
-            prompt=prompt_text,
-            max_tokens=req.max_new_tokens,
-            temp=0.8,
+        generated = generate(model, tokenizer, prompt=prompt_text, max_tokens=req.max_new_tokens, temp=0.8)
+        return {"result": generated, "model_id": model_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
+def _test_torch_model(model_id: str, req: TestRequest, adapter_dir: Path, info: dict):
+    try:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from peft import PeftModel
+
+        base_model = info.get("base_model", "")
+        if not base_model:
+            raise HTTPException(400, "Cannot determine base model for this adapter")
+
+        model = AutoModelForCausalLM.from_pretrained(
+            base_model, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True,
         )
+        tokenizer = AutoTokenizer.from_pretrained(str(adapter_dir))
+        model = PeftModel.from_pretrained(model, str(adapter_dir))
+        model.eval()
+
+        messages = [
+            {"role": "system", "content": "你是一个写小说的专业作家"},
+            {"role": "user", "content": req.prompt},
+        ]
+        prompt_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        inputs = tokenizer(prompt_text, return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            outputs = model.generate(**inputs, max_new_tokens=req.max_new_tokens, temperature=0.8, do_sample=True)
+        generated = tokenizer.decode(outputs[0][inputs.input_ids.shape[1]:], skip_special_tokens=True)
         return {"result": generated, "model_id": model_id}
     except HTTPException:
         raise

@@ -21,6 +21,7 @@ _active_processes: dict[str, multiprocessing.Process] = {}
 
 
 class TrainingConfig(BaseModel):
+    backend: str = "mlx"
     dataset_id: str
     base_model: str = "Qwen/Qwen3.5-4B"
     output_name: str
@@ -38,6 +39,7 @@ class TrainingConfig(BaseModel):
     max_seq_length: int = 2048
     grad_accumulation_steps: int = 1
     grad_checkpoint: bool = False
+    target_modules: str = "all-linear"
 
 
 def _run_in_process(config: dict, run_id: str, base_dir: str):
@@ -195,6 +197,28 @@ async def _tail_events(events_path: Path, ws: WebSocket):
                     if event.get("type") in ("done", "error", "stopped"):
                         return
         await asyncio.sleep(0.5)
+
+
+@router.get("/backends")
+def list_backends():
+    backends = []
+    try:
+        import mlx_lm
+        backends.append({"id": "mlx", "name": "MLX (Apple Silicon)", "available": True})
+    except ImportError:
+        backends.append({"id": "mlx", "name": "MLX (Apple Silicon)", "available": False})
+    try:
+        import torch
+        cuda_ok = torch.cuda.is_available()
+        gpu_name = torch.cuda.get_device_name(0) if cuda_ok else None
+        backends.append({
+            "id": "torch",
+            "name": f"PyTorch CUDA ({gpu_name})" if cuda_ok else "PyTorch CUDA (no GPU)",
+            "available": cuda_ok,
+        })
+    except ImportError:
+        backends.append({"id": "torch", "name": "PyTorch CUDA", "available": False})
+    return {"backends": backends}
 
 
 @router.websocket("/ws/{run_id}")

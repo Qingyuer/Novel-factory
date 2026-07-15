@@ -16,3 +16,7 @@ opencc-python-reimplemented
 #
 # For GGUF quantization beyond fp16, install llama.cpp:
 # brew install llama.cpp
+#
+# PyTorch CUDA training dependencies (NVIDIA GPU only):
+# pip install torch --index-url https://download.pytorch.org/whl/cu124
+# pip install transformers peft trl accelerate bitsandbytes

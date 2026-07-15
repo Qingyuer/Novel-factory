@@ -419,16 +419,35 @@
     <!-- PAGE: TRAINING -->
     <section id="page-training" class="page">
       <h1 class="title">模型炼制</h1>
-      <p class="desc">基于 MLX LoRA 在 Apple Silicon 上高效微调模型，支持实时监控损失曲线。</p>
-      
+      <p class="desc">支持 MLX (Apple Silicon) 和 PyTorch (CUDA) 双后端 LoRA 微调，实时监控损失曲线。</p>
+
       <div class="split-layout" style="height: auto;">
         <div class="split-left card" style="width: 300px; overflow:visible">
+          <div class="form-group">
+            <label class="form-label">训练后端</label>
+            <div style="display:flex; gap:8px">
+              <label style="flex:1; display:flex; align-items:center; gap:8px; padding:10px 12px; border:1px solid var(--border); border-radius:var(--radius-sm); cursor:pointer; background:var(--card); transition:border-color 0.2s" id="backendMlxLabel">
+                <input type="radio" name="backend" value="mlx" id="backendMlx" checked style="accent-color:var(--accent)">
+                <div>
+                  <div style="font-weight:600; font-size:14px">MLX</div>
+                  <div style="font-size:11px; color:var(--text-muted)" id="mlxStatus">Apple Silicon</div>
+                </div>
+              </label>
+              <label style="flex:1; display:flex; align-items:center; gap:8px; padding:10px 12px; border:1px solid var(--border); border-radius:var(--radius-sm); cursor:pointer; background:var(--card); transition:border-color 0.2s" id="backendTorchLabel">
+                <input type="radio" name="backend" value="torch" id="backendTorch" style="accent-color:var(--accent)">
+                <div>
+                  <div style="font-weight:600; font-size:14px">PyTorch</div>
+                  <div style="font-size:11px; color:var(--text-muted)" id="torchStatus">CUDA</div>
+                </div>
+              </label>
+            </div>
+          </div>
           <div class="form-group">
             <label class="form-label">数据集</label>
             <select class="form-control" id="trDataset"></select>
           </div>
           <div class="form-group">
-            <label class="form-label">基础模型 (MLX)</label>
+            <label class="form-label" id="trBaseModelLabel">基础模型 (MLX)</label>
             <select class="form-control" id="trBaseModel">
               <option value="Qwen/Qwen2.5-3B-Instruct" selected>Qwen2.5-3B-Instruct (推荐)</option>
               <option value="Qwen/Qwen3.5-4B">Qwen3.5-4B</option>
@@ -450,7 +469,7 @@
               <option value="32">32</option>
             </select>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="trNumLayersGroup">
             <label class="form-label">LoRA 层数</label>
             <select class="form-control" id="trNumLayers">
               <option value="4">4 (省内存)</option>
@@ -1026,6 +1045,56 @@
       }
     }
 
+    const MLX_MODELS = [
+      { value: 'Qwen/Qwen2.5-3B-Instruct', label: 'Qwen2.5-3B-Instruct (推荐)' },
+      { value: 'Qwen/Qwen3.5-4B', label: 'Qwen3.5-4B' },
+      { value: 'Qwen/Qwen2.5-7B-Instruct', label: 'Qwen2.5-7B-Instruct' },
+      { value: 'Qwen/Qwen2.5-14B-Instruct', label: 'Qwen2.5-14B-Instruct' },
+      { value: 'mlx-community/Qwen3.5-9B-MLX-4bit', label: 'Qwen3.5-9B-MLX-4bit' },
+      { value: 'mlx-community/Llama-3.2-3B-Instruct-4bit', label: 'Llama-3.2-3B-4bit' },
+    ];
+    const TORCH_MODELS = [
+      { value: 'Qwen/Qwen2.5-3B-Instruct', label: 'Qwen2.5-3B-Instruct (推荐)' },
+      { value: 'Qwen/Qwen2.5-7B-Instruct', label: 'Qwen2.5-7B-Instruct' },
+      { value: 'Qwen/Qwen2.5-14B-Instruct', label: 'Qwen2.5-14B-Instruct' },
+      { value: 'meta-llama/Llama-3.2-3B-Instruct', label: 'Llama-3.2-3B-Instruct' },
+      { value: 'meta-llama/Llama-3.1-8B-Instruct', label: 'Llama-3.1-8B-Instruct' },
+    ];
+
+    function onBackendChange() {
+      const backend = document.querySelector('input[name="backend"]:checked').value;
+      const sel = $('#trBaseModel');
+      const models = backend === 'torch' ? TORCH_MODELS : MLX_MODELS;
+      const cur = sel.value;
+      sel.innerHTML = models.map(m => `<option value="${m.value}"${m.value===cur?' selected':''}>${m.label}</option>`).join('');
+      $('#trBaseModelLabel').textContent = `基础模型 (${backend === 'torch' ? 'CUDA' : 'MLX'})`;
+      $('#trNumLayersGroup').style.display = backend === 'torch' ? 'none' : '';
+      // highlight active radio label
+      document.getElementById('backendMlxLabel').style.borderColor = backend === 'mlx' ? 'var(--accent)' : 'var(--border)';
+      document.getElementById('backendTorchLabel').style.borderColor = backend === 'torch' ? 'var(--accent)' : 'var(--border)';
+    }
+    document.querySelectorAll('input[name="backend"]').forEach(r => r.addEventListener('change', onBackendChange));
+    // init highlight
+    onBackendChange();
+
+    async function checkBackends() {
+      try {
+        const res = await api('/training/backends');
+        for (const b of (res.backends || [])) {
+          if (b.id === 'mlx') {
+            $('#mlxStatus').textContent = b.available ? 'Apple Silicon ✓' : '未安装';
+            $('#mlxStatus').style.color = b.available ? '' : 'var(--danger)';
+            if (!b.available) document.getElementById('backendMlx').disabled = true;
+          } else if (b.id === 'torch') {
+            $('#torchStatus').textContent = b.available ? b.name.replace('PyTorch CUDA ', '') : '未安装';
+            $('#torchStatus').style.color = b.available ? '' : 'var(--danger)';
+            if (!b.available) document.getElementById('backendTorch').disabled = true;
+          }
+        }
+      } catch {}
+    }
+    checkBackends();
+
     async function loadDatasetsForTraining() {
       try {
         const val = $('#trDataset').value;
@@ -1038,30 +1107,57 @@
     }
 
     function applyTrainingPreset(mode) {
-      if (mode === 'speed') {
-        $('#trMaxSeqLen').value = 1024;
-        $('#trBatchSize').value = 2;
-        $('#trGradAccum').value = 1;
-        $('#trLr').value = 0.00002;
-        $('#trWarmup').value = 0.02;
-        $('#trValSplit').value = 0.02;
-        $('#trNumLayers').value = 8;
-        $('#trIters').value = 800;
-        $('#trQlora').checked = true;
-        $('#trGradCkpt').checked = false;
-        showToast('已应用: 速度优先预设', 'success');
-      } else if (mode === 'quality') {
-        $('#trMaxSeqLen').value = 2048;
-        $('#trBatchSize').value = 1;
-        $('#trGradAccum').value = 4;
-        $('#trLr').value = 0.00001;
-        $('#trWarmup').value = 0.03;
-        $('#trValSplit').value = 0.05;
-        $('#trNumLayers').value = 16;
-        $('#trIters').value = -1;
-        $('#trQlora').checked = true;
-        $('#trGradCkpt').checked = true;
-        showToast('已应用: 质量优先预设', 'success');
+      const backend = document.querySelector('input[name="backend"]:checked')?.value || 'mlx';
+      if (backend === 'torch') {
+        if (mode === 'speed') {
+          $('#trMaxSeqLen').value = 1024;
+          $('#trBatchSize').value = 2;
+          $('#trGradAccum').value = 4;
+          $('#trLr').value = 0.0002;
+          $('#trWarmup').value = 0.02;
+          $('#trValSplit').value = 0.02;
+          $('#trIters').value = 500;
+          $('#trQlora').checked = true;
+          $('#trGradCkpt').checked = false;
+          showToast('已应用: 速度优先预设 (CUDA)', 'success');
+        } else {
+          $('#trMaxSeqLen').value = 2048;
+          $('#trBatchSize').value = 1;
+          $('#trGradAccum').value = 8;
+          $('#trLr').value = 0.00005;
+          $('#trWarmup').value = 0.03;
+          $('#trValSplit').value = 0.05;
+          $('#trIters').value = -1;
+          $('#trQlora').checked = true;
+          $('#trGradCkpt').checked = true;
+          showToast('已应用: 质量优先预设 (CUDA)', 'success');
+        }
+      } else {
+        if (mode === 'speed') {
+          $('#trMaxSeqLen').value = 1024;
+          $('#trBatchSize').value = 2;
+          $('#trGradAccum').value = 1;
+          $('#trLr').value = 0.00002;
+          $('#trWarmup').value = 0.02;
+          $('#trValSplit').value = 0.02;
+          $('#trNumLayers').value = 8;
+          $('#trIters').value = 800;
+          $('#trQlora').checked = true;
+          $('#trGradCkpt').checked = false;
+          showToast('已应用: 速度优先预设', 'success');
+        } else {
+          $('#trMaxSeqLen').value = 2048;
+          $('#trBatchSize').value = 1;
+          $('#trGradAccum').value = 4;
+          $('#trLr').value = 0.00001;
+          $('#trWarmup').value = 0.03;
+          $('#trValSplit').value = 0.05;
+          $('#trNumLayers').value = 16;
+          $('#trIters').value = -1;
+          $('#trQlora').checked = true;
+          $('#trGradCkpt').checked = true;
+          showToast('已应用: 质量优先预设', 'success');
+        }
       }
     }
 
@@ -1069,7 +1165,9 @@
     $('#btnPresetQuality').onclick = () => applyTrainingPreset('quality');
 
     $('#btnTrainStart').onclick = async () => {
+      const backend = document.querySelector('input[name="backend"]:checked').value;
       const payload = {
+        backend: backend,
         dataset_id: $('#trDataset').value,
         base_model: $('#trBaseModel').value,
         output_name: $('#trOutputName').value || 'novel-lora-model',
@@ -1232,6 +1330,7 @@
                  <div class="card">
                    <div style="display:flex; justify-content:space-between; margin-bottom:12px">
                       <h4 style="font-size:16px">${m.name || m.id}</h4>
+                      ${m.backend ? `<span class="badge" style="background:${m.backend==='torch'?'#76b900':'var(--accent-bg)'};color:${m.backend==='torch'?'white':'var(--accent)'}">${m.backend==='torch'?'CUDA':'MLX'}</span>` : ''}
                       ${k==='gguf'?`<span class="badge">${m.quant||'GGUF'}</span>`:''}
                    </div>
                    <div style="font-size:12px; color:var(--text-sub); margin-bottom:16px; line-height:1.8">
