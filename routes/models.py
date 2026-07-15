@@ -116,7 +116,11 @@ def export_model(model_id: str, background_tasks: BackgroundTasks):
         raise HTTPException(404, "Model not found")
     result = export_to_gguf(model_id, base_dir=str(BASE_DIR))
     if not result.get("success"):
-        raise HTTPException(500, result.get("error", "Export failed"))
+        raise HTTPException(500, {
+            "error": result.get("error", "Export failed"),
+            "steps": result.get("steps", []),
+            "log_path": result.get("log_path"),
+        })
     return result
 
 

@@ -93,7 +93,7 @@ def slice_novels(
 ) -> List[dict]:
     """
     切片入口函数
-    format: "chat" | "completion" | "text"
+    format: "chat" | "completion" | "text" | "style_transfer"
     """
     system_prompt = system_prompt.replace("{style}", style_label)
     seen_hashes = set()
@@ -127,6 +127,8 @@ def slice_novels(
                     "token_count": len(chunk),
                     "hash": h[:16],
                     "excluded": False,
+                    "tags": [],       # 样本分类标签
+                    "eval_only": False,  # 是否仅用于评测
                 }
 
                 if format == "chat":
@@ -145,10 +147,89 @@ def slice_novels(
                         "completion": chunk[half:],
                         **meta,
                     }
+                elif format == "style_transfer":
+                    # 风格迁移模式：user 放结构稿（占位），assistant 放目标正文
+                    # 实际的结构稿由外部工具（如 DeepSeek）生成后通过 import 端点导入
+                    data = {
+                        "messages": [
+                            {"role": "system", "content": f"你是一个擅长{style_label}风格的小说改写专家。根据用户提供的结构大纲，将其扩展为目标风格的正文。克制解释，保持原文的节奏感和留白，不要平均用力。"},
+                            {"role": "user", "content": chunk},
+                            {"role": "assistant", "content": chunk},
+                        ],
+                        **meta,
+                    }
                 else:  # text
                     data = {"text": chunk, **meta}
 
                 samples.append(data)
                 sample_id += 1
+
+    return samples
+
+
+def import_paired_data(
+    text: str,
+    style_label: str,
+    source_name: str = "imported",
+) -> List[dict]:
+    """
+    导入风格迁移配对数据，支持两种格式：
+
+    格式 A — 简化写法（推荐，适合手工或脚本生成）:
+    {"user": "低表达结构稿", "assistant": "目标风格正文"}
+    可选 "tags": [...] 和 "eval_only": bool
+
+    格式 B — 项目内部格式（和现有数据集一致）:
+    {"messages": [{"role":"system",...},{"role":"user",...},{"role":"assistant",...}], "id":..., "source":..., ...}
+    """
+    import json as _json
+    samples = []
+    sample_id = 0
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = _json.loads(line)
+        except _json.JSONDecodeError:
+            continue
+
+        # 格式 B：已经是项目内部格式（有 messages 字段）
+        if "messages" in row and isinstance(row["messages"], list):
+            samples.append(row)
+            sample_id += 1
+            continue
+
+        # 格式 A：简化写法
+        user_content = row.get("user") or row.get("prompt") or ""
+        assistant_content = row.get("assistant") or row.get("completion") or row.get("output") or ""
+        if not user_content or not assistant_content:
+            continue
+
+        h = hashlib.sha256(assistant_content.encode()).hexdigest()
+
+        meta = {
+            "id": f"s{sample_id:06d}",
+            "source": source_name,
+            "chapter": "",
+            "offset": 0,
+            "token_count": len(assistant_content),
+            "hash": h[:16],
+            "excluded": False,
+            "tags": row.get("tags", []),
+            "eval_only": row.get("eval_only", False),
+        }
+
+        data = {
+            "messages": [
+                {"role": "system", "content": f"你是一个擅长{style_label}风格的小说改写专家。根据用户提供的结构大纲，将其扩展为目标风格的正文。克制解释，保持原文的节奏感和留白，不要平均用力。"},
+                {"role": "user", "content": user_content},
+                {"role": "assistant", "content": assistant_content},
+            ],
+            **meta,
+        }
+        samples.append(data)
+        sample_id += 1
 
     return samples

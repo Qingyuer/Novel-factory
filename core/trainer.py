@@ -64,6 +64,7 @@ def _do_training(config: dict, base: Path, emit):
     fmt = meta.get("format", "chat")
 
     raw_samples = []
+    eval_only_samples = []
     for line in dataset_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
@@ -71,9 +72,19 @@ def _do_training(config: dict, base: Path, emit):
         s = json.loads(line)
         if s.get("id") in excluded_ids:
             continue
-        raw_samples.append(s)
+        if s.get("eval_only"):
+            eval_only_samples.append(s)
+        else:
+            raw_samples.append(s)
 
-    emit({"type": "info", "message": f"Loaded {len(raw_samples)} samples (excluded {len(excluded_ids)})"})
+    emit({"type": "info", "message": f"Loaded {len(raw_samples)} samples (excluded {len(excluded_ids)}, eval_only {len(eval_only_samples)})"})
+
+    # 标签分布统计
+    tag_dist = {}
+    for s in raw_samples + eval_only_samples:
+        for tag in s.get("tags", []):
+            tag_dist[tag] = tag_dist.get(tag, 0) + 1
+    emit({"type": "info", "message": f"Tag distribution: {tag_dist}"})
 
     if not raw_samples:
         emit({"type": "error", "message": "No training samples after exclusion"})
@@ -86,12 +97,22 @@ def _do_training(config: dict, base: Path, emit):
     # 构建干净的 jsonl 样本（去除元数据字段，只保留 mlx-lm 需要的）
     cleaned = []
     for s in raw_samples:
-        if fmt == "chat":
+        if fmt in ("chat", "style_transfer"):
             cleaned.append({"messages": s["messages"]})
         elif fmt == "completion":
             cleaned.append({"prompt": s["prompt"], "completion": s["completion"]})
         else:
             cleaned.append({"text": s["text"]})
+
+    # 固定评测集（eval_only 标记的样本）
+    test_cleaned = []
+    for s in eval_only_samples:
+        if fmt in ("chat", "style_transfer"):
+            test_cleaned.append({"messages": s["messages"]})
+        elif fmt == "completion":
+            test_cleaned.append({"prompt": s["prompt"], "completion": s["completion"]})
+        else:
+            test_cleaned.append({"text": s["text"]})
 
     val_split = config.get("val_split", 0.05)
     if len(cleaned) >= 10 and 0 < val_split < 1:
@@ -104,10 +125,14 @@ def _do_training(config: dict, base: Path, emit):
         train_data = shuffled[n_val:]
     else:
         train_data = cleaned
-        # 兼容部分 mlx-lm 版本：训练时必须提供非空 valid.jsonl
         n_val = max(1, min(100, len(cleaned) // 100))
         val_data = cleaned[:n_val]
         emit({"type": "info", "message": f"Dataset too small for val split, using minimal val set: {len(val_data)}"})
+
+    # 如果有固定评测集，替换 val_data 为固定评测集（用于跨 checkpoint 对比）
+    if test_cleaned:
+        val_data = test_cleaned
+        emit({"type": "info", "message": f"Using fixed eval set: {len(test_cleaned)} samples"})
 
     # 写入 train.jsonl / valid.jsonl
     train_jsonl = tmp_data_dir / "train.jsonl"
@@ -122,7 +147,7 @@ def _do_training(config: dict, base: Path, emit):
             encoding="utf-8",
         )
 
-    emit({"type": "info", "message": f"Train={len(train_data)}, Val={len(val_data)}"})
+    emit({"type": "info", "message": f"Train={len(train_data)}, Val={len(val_data)}, Test={len(test_cleaned)}"})
 
     # --- 计算迭代数 ---
     max_seq_length = config.get("max_seq_length", 2048)
@@ -307,6 +332,9 @@ def _do_training(config: dict, base: Path, emit):
         "base_model": model_name,
         "style": meta.get("style_label", ""),
         "dataset": dataset_id,
+        "train_sample_count": len(train_data),
+        "eval_sample_count": len(val_data),
+        "tag_distribution": tag_dist,
         "iters": iters,
         "lora_rank": lora_rank,
         "num_layers": num_layers,

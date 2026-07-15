@@ -354,6 +354,7 @@
               <option value="chat" selected>Chat (Role-based)</option>
               <option value="completion">Completion</option>
               <option value="text">Text Only</option>
+              <option value="style_transfer">风格迁移 (Style Transfer)</option>
             </select>
           </div>
           <div class="form-group">
@@ -375,6 +376,29 @@
             </div>
           </div>
           <button class="btn btn-primary" id="btnSlice" style="width:100%; margin-top:auto">开始切片</button>
+
+          <!-- 风格迁移模式专用 -->
+          <div id="styleTransferOpts" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border)">
+            <div class="form-group">
+              <label class="form-label">或直接导入配对数据 (JSONL)</label>
+              <input type="file" id="stPairFile" accept=".jsonl" style="display:none">
+              <button class="btn btn-secondary" style="width:100%" onclick="$('#stPairFile').click()">
+                导入配对文件 ({"user":"结构稿","assistant":"正文"})
+              </button>
+              <div id="stImportStatus" style="font-size:12px; color:var(--text-muted); margin-top:8px"></div>
+            </div>
+          </div>
+
+          <!-- 标签与筛选操作区 -->
+          <div style="margin-top:16px; padding-top:16px; border-top:1px solid var(--border)">
+            <div style="font-size:13px; font-weight:600; margin-bottom:8px; color:var(--text-sub)">数据优化工具</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px">
+              <button class="btn btn-secondary" style="font-size:12px; padding:6px 12px" onclick="categorizeCurrent()">自动分类标签</button>
+              <button class="btn btn-secondary" style="font-size:12px; padding:6px 12px" onclick="filterLowQuality()">过滤低质量</button>
+              <button class="btn btn-secondary" style="font-size:12px; padding:6px 12px" onclick="createEvalSet()">创建评测集</button>
+            </div>
+            <div id="dsTagDist" style="margin-top:8px; font-size:12px; color:var(--text-muted)"></div>
+          </div>
         </div>
         
         <div class="split-right">
@@ -410,6 +434,7 @@
               <option value="Qwen/Qwen3.5-4B">Qwen3.5-4B</option>
               <option value="Qwen/Qwen2.5-7B-Instruct">Qwen2.5-7B-Instruct</option>
               <option value="Qwen/Qwen2.5-14B-Instruct">Qwen2.5-14B-Instruct</option>
+              <option value="mlx-community/Qwen3.5-9B-MLX-4bit">Qwen3.5-9B-MLX-4bit</option>
               <option value="mlx-community/Llama-3.2-3B-Instruct-4bit">Llama-3.2-3B-4bit</option>
             </select>
           </div>
@@ -536,6 +561,11 @@
     function $(selector) { return document.querySelector(selector); }
     function $$(selector) { return document.querySelectorAll(selector); }
     
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
     function formatBytes(bytes) {
       if (!bytes || bytes === 0) return '0 B';
       const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
@@ -689,11 +719,12 @@
     $('#btnSlice').onclick = async () => {
       const novel_ids = Array.from($$('#datasetNovelsSelect input:checked')).map(el => el.value);
       if(!novel_ids.length) return showToast('请至少选择一本小说', 'error');
-      
+
+      const format = $('#dsFormat').value;
       const payload = {
         novel_ids,
         style_label: $('#dsStyle').value || '未知风格',
-        format: $('#dsFormat').value,
+        format: format,
         system_prompt: $('#dsPrompt').value,
         chunk_size: parseInt($('#dsChunkSize').value),
         overlap: parseInt($('#dsOverlap').value)
@@ -718,6 +749,36 @@
       }
     };
 
+    // 格式切换显示/隐藏风格迁移选项
+    $('#dsFormat').onchange = () => {
+      const isST = $('#dsFormat').value === 'style_transfer';
+      $('#styleTransferOpts').style.display = isST ? 'block' : 'none';
+    };
+
+    // 风格迁移配对文件导入
+    let currentPreviewDsId = null;
+    $('#stPairFile').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('style_label', $('#dsStyle').value || '未知风格');
+      $('#stImportStatus').innerHTML = '<span class="spinner primary"></span> 导入中...';
+      try {
+        const res = await fetch(`${API_BASE}/datasets/import`, {method:'POST', body: formData});
+        if (!res.ok) { const err = await res.json(); throw new Error(err.detail); }
+        const data = await res.json();
+        showToast(`导入成功！共 ${data.sample_count} 条样本`, 'success');
+        $('#stImportStatus').textContent = `导入完成: ${data.sample_count} 条`;
+        loadDatasets();
+        loadDatasetPreview(data.dataset_id);
+      } catch(e) {
+        showToast('导入失败: ' + e.message, 'error');
+        $('#stImportStatus').textContent = '导入失败';
+      }
+      $('#stPairFile').value = '';
+    };
+
     async function loadDatasets() {
       try {
         const d = await api('/datasets');
@@ -737,24 +798,46 @@
 
     async function loadDatasetPreview(id) {
       try {
+        currentPreviewDsId = id;
         const p = await api(`/datasets/${id}/preview?limit=30`);
         const c = $('#datasetPreview');
         c.innerHTML = `<h4 style="margin-bottom:12px">预览 Dataset: ${id.substring(0,8)}</h4>` + p.map(s => {
           // 从不同格式中提取文本预览
-          let preview = '';
-          if (s.messages) preview = (s.messages[2]?.content || s.messages[0]?.content || '').substring(0, 150);
+          let preview = '', userPreview = '';
+          if (s.messages) {
+            const isST = s.messages.length >= 3 && s.messages[0]?.content?.includes('改写专家');
+            if (isST) {
+              userPreview = (s.messages[1]?.content || '').substring(0, 100);
+              preview = (s.messages[2]?.content || '').substring(0, 150);
+            } else {
+              preview = (s.messages[2]?.content || s.messages[0]?.content || '').substring(0, 150);
+            }
+          }
           else if (s.text) preview = s.text.substring(0, 150);
           else if (s.completion) preview = s.completion.substring(0, 150);
+
+          const tags = (s.tags || []).filter(t => t).map(t => `<span class="badge" style="margin-right:4px;cursor:pointer;font-size:10px">${t}</span>`).join('');
+          const evalBadge = s.eval_only ? '<span class="badge" style="background:var(--success-bg);color:var(--success);margin-left:4px">评测集</span>' : '';
+
           return `
           <div class="preview-card ${s.excluded?'excluded':''}" id="sc-${s.id}">
-            <div style="position:absolute; top:12px; right:12px">
+            <div style="position:absolute; top:12px; right:12px; display:flex; gap:4px">
                <button class="btn btn-secondary" style="padding:2px 8px; font-size:12px" onclick="toggleSample('${id}', '${s.id}', ${!s.excluded}, event)">
                  ${s.excluded ? '恢复' : '排除'}
                </button>
             </div>
              ${s.excluded? '<span class="badge" style="background:var(--border);color:var(--text-sub);margin-bottom:8px">已排除</span>':''}
-             <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px">${s.source || ''} · ${s.token_count || 0}字</div>
+             <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px">${s.source || ''} · ${s.token_count || 0}字 ${tags}${evalBadge}</div>
+             ${userPreview ? `<div style="font-size:12px; color:var(--accent); margin-bottom:4px; padding:4px 8px; background:var(--accent-bg); border-radius:4px">📋 ${userPreview}...</div>` : ''}
              <div class="preview-content">${preview}...</div>
+             <div style="margin-top:8px; display:flex; gap:4px; flex-wrap:wrap">
+               ${['冲突场景','战争调度','转折场景','安静情绪','普通过渡','数字密集'].map(tag =>
+                 `<span class="badge" style="cursor:pointer;font-size:10px;opacity:${(s.tags||[]).includes(tag)?'1':'0.4'}"
+                    onclick="toggleTag('${id}','${s.id}','${tag}',event)">${tag}</span>`
+               ).join('')}
+               <span class="badge" style="cursor:pointer;font-size:10px;background:${s.eval_only?'var(--success-bg)':'var(--bg)'};color:${s.eval_only?'var(--success)':'var(--text-muted)'}"
+                  onclick="toggleEvalOnly('${id}','${s.id}',${!s.eval_only},event)">🔬 评测</span>
+             </div>
           </div>`;
         }).join('');
       } catch{}
@@ -780,6 +863,96 @@
           btn.onclick = (ev) => toggleSample(dsId, sId, true, ev);
         }
       } catch{}
+    };
+
+    // 标签切换
+    window.toggleTag = async (dsId, sId, tag, e) => {
+      e.stopPropagation();
+      try {
+        const card = $(`#sc-${sId}`);
+        const badges = card.querySelectorAll('.badge');
+        const currentTags = [];
+        badges.forEach(b => {
+          if (['冲突场景','战争调度','转折场景','安静情绪','普通过渡','数字密集'].includes(b.textContent) && b.style.opacity !== '0.4') {
+            currentTags.push(b.textContent);
+          }
+        });
+        let newTags;
+        if (currentTags.includes(tag)) {
+          newTags = currentTags.filter(t => t !== tag);
+        } else {
+          newTags = [...currentTags, tag];
+        }
+        await api(`/datasets/${dsId}/samples/${sId}/tags`, {
+          method: 'PATCH',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({tags: newTags})
+        });
+        loadDatasetPreview(dsId);
+      } catch(e) {}
+    };
+
+    // 评测集标记切换
+    window.toggleEvalOnly = async (dsId, sId, val, e) => {
+      e.stopPropagation();
+      try {
+        await api(`/datasets/${dsId}/samples/${sId}/eval-only?eval_only=${val}`, {
+          method: 'PATCH'
+        });
+        loadDatasetPreview(dsId);
+      } catch(e) {}
+    };
+
+    // 自动分类
+    window.categorizeCurrent = async () => {
+      if (!currentPreviewDsId) return showToast('请先选择一个数据集', 'error');
+      try {
+        const res = await api(`/datasets/${currentPreviewDsId}/categorize`, {method:'POST'});
+        showToast(`分类完成: ${JSON.stringify(res.distribution)}`, 'success');
+        displayTagDist(currentPreviewDsId);
+        loadDatasetPreview(currentPreviewDsId);
+      } catch(e) {}
+    };
+
+    // 过滤低质量
+    window.filterLowQuality = async () => {
+      if (!currentPreviewDsId) return showToast('请先选择一个数据集', 'error');
+      try {
+        const res = await api(`/datasets/${currentPreviewDsId}/filter`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({min_token_count: 300})
+        });
+        showToast(`已排除 ${res.filtered} 条低质量样本`, 'success');
+        loadDatasetPreview(currentPreviewDsId);
+      } catch(e) {}
+    };
+
+    // 创建评测集
+    window.createEvalSet = async () => {
+      if (!currentPreviewDsId) return showToast('请先选择一个数据集', 'error');
+      const count = prompt('评测集样本数量 (建议 60-100):', '80');
+      if (!count) return;
+      try {
+        const res = await api(`/datasets/${currentPreviewDsId}/eval-set`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({count: parseInt(count), strategy: 'stratified'})
+        });
+        showToast(`评测集已创建: ${res.eval_set_count} 条`, 'success');
+        loadDatasetPreview(currentPreviewDsId);
+      } catch(e) {}
+    };
+
+    // 显示标签分布
+    async function displayTagDist(dsId) {
+      try {
+        const res = await api(`/datasets/${dsId}/tags`);
+        const dist = res.tags || {};
+        const total = res.total || 0;
+        const items = Object.entries(dist).map(([k,v]) => `${k}: ${v}`);
+        $('#dsTagDist').textContent = items.join(' · ') + (items.length ? ` (共${total}条)` : '');
+      } catch(e) {}
     };
 
     // ---------------- Training ----------------
@@ -1008,7 +1181,23 @@
             $('#btnTrainStart').style.display='block';
             $('#btnTrainStop').style.display='none';
             if(data.type==='done') showToast('训练完成！', 'success');
-            else showToast(`训练结束: ${data.type}`, 'info');
+            else if(data.type==='error') {
+              const errMsg = data.message || '未知错误';
+              const tb = data.traceback || '';
+              showToast('训练失败: ' + errMsg, 'error');
+              if(tb) console.error(tb);
+              // 在训练状态卡上展示错误详情
+              $('#stStatus').textContent = 'ERROR';
+              $('#stStatus').title = errMsg + '\n\n' + tb;
+              $('#stStatus').style.cursor = 'pointer';
+              $('#stStatus').style.borderBottom = '2px dashed var(--danger)';
+              // 同时在图表区域展示错误
+              $('#chartEmpty').innerHTML = `<div style="text-align:center; color:var(--danger); padding:20px">
+                <strong style="font-size:14px">训练报错</strong>
+                <pre style="text-align:left; font-size:11px; margin-top:8px; white-space:pre-wrap; word-break:break-all; max-height:200px; overflow:auto">${escapeHtml(errMsg)}</pre>
+                ${tb ? `<details style="margin-top:8px; text-align:left"><summary style="cursor:pointer; font-size:11px; color:var(--text-sub)">Traceback</summary><pre style="font-size:10px; margin-top:4px; white-space:pre-wrap; max-height:300px; overflow:auto">${escapeHtml(tb)}</pre></details>` : ''}
+              </div>`;
+            } else showToast(`训练结束: ${data.type}`, 'info');
             wsConnection.close();
          }
       };
